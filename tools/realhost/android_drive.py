@@ -322,11 +322,19 @@ class Driver:
         p0, _ = self.host_probe(label + " before")
         c0 = self.host_cursor()
         self.adb.shell("input swipe %d %d %d %d %d" % (cx - dx // 2, cy - dy // 2, cx + dx // 2, cy + dy // 2, ms))
-        nap(1.5)
+        # 主機那邊的讀數會晚幾秒才跟上（第一次有指標輸入之前，GetCursorInfo 還會回報游標被隱藏、位置不動），
+        # 所以兩種讀法都看，最多等 8 秒
+        c1, p1 = c0, p0
+        for _ in range(6):
+            nap(1.2)
+            c1 = self.host_cursor()
+            if c1 is not None and c1 != c0:
+                break
         p1, _ = self.host_probe(label + " after")
-        c1 = self.host_cursor()
         say("swipe %s: session_view=%s host cursor (probe) %s -> %s, (forms) %s -> %s" % (label, (l, t, r, b), p0, p1, c0, c1))
         self.touch_log(label)
+        if c0 is not None and c1 is not None:
+            return c0, c1
         return p0, p1
 
     def start_check(self):
@@ -350,21 +358,129 @@ class Driver:
             return "not run (could not steer the host cursor to the Start button, it is at %s)" % (pos,)
         _p, fg0 = self.host_probe("before Start tap")
         self.adb.shell("input tap %d %d" % (cx, cy))
-        nap(2.0)
-        _p, fg1 = self.host_probe("after Start tap")
+        # 開始功能表在這種機器上要好幾秒才會變成最前面的程式（上一輪 3.5 秒時還沒，10 秒時截圖已經開了），最多等 24 秒
+        start_re = r"(?i)SearchApp|SearchHost|StartMenuExperienceHost|ShellExperienceHost"
+        fg1, waited = fg0, 0.0
+        for _ in range(12):
+            nap(2.0)
+            waited += 2.0
+            _p, fg1 = self.host_probe("after Start tap +%ds" % waited)
+            if re.search(start_re, fg1):
+                break
+        opened = bool(re.search(start_re, fg1)) and fg1 != fg0
+        nap(1.5)
         self.shot("rh-13c-start-open")
         self.host_shot("rh-host-13c-start-open")
         self.touch_log("start tap")
-        opened = bool(re.search(r"(?i)SearchApp|SearchHost|StartMenuExperienceHost|ShellExperienceHost", fg1)) and fg1 != fg0
-        # 收起來：游標移回畫面中間再點一下
+        # 收起來：游標移回畫面中間，再把記事本叫回最前面
         for _ in range(2):
             self.adb.shell("input swipe %d %d %d %d 900" % (cx - mx / 2, cy + my / 2, cx + mx / 2, cy - my / 2))
             nap(0.6)
-        self.adb.shell("input tap %d %d" % (cx, cy))
-        nap(1.5)
-        _p, fg2 = self.host_probe("after closing Start")
-        say("Start check: foreground %s -> %s -> %s" % (fg0, fg1, fg2))
+        fg2 = fg1
+        for i in range(5):
+            say(self.host("activate").strip())
+            nap(2.0)
+            _p, fg2 = self.host_probe("after closing Start")
+            if not re.search(start_re, fg2):
+                break
+            if i == 1:
+                # 還開著就在畫面中間點一下（游標已經離開開始功能表那一塊）
+                self.adb.shell("input tap %d %d" % (cx, cy))
+        say("Start check: foreground %s -> %s -> %s (waited %.0f s)" % (fg0, fg1, fg2, waited))
         return opened
+
+    def drag_check(self):
+        """長按之後移動＝按住左鍵拖曳。主機上的證據：抓著記事本的標題列拖，記事本視窗的位置變了。
+
+        回傳 True／False，或說明為什麼沒辦法判斷的字串。
+        """
+        if not self.has_host():
+            return "not run (no host tools)"
+        say(self.host("activate").strip())
+        nap(1.0)
+        f0 = self.host_foreground()
+        if f0["rect"] is None:
+            return "unknown (the host did not report Notepad's position)"
+        nl, nt, nr, nb = f0["rect"]
+        nw = nr - nl
+        if nw < 200 or nt < 30 or nt > 300:
+            return "not run (Notepad's window is not where this check expects it: %s)" % (f0["rect"],)
+        self.ui.refresh()
+        if not self.ui.has("session_view"):
+            return "not run (session view not found)"
+        l, t, r, b = self.ui.bounds("session_view")
+        cx, cy = (l + r) // 2, (t + b) // 2
+        tx, ty = nl + 0.35 * nw, nt + 15
+        band_x = (nl + 0.15 * nw, nl + 0.60 * nw)
+        band_y = (nt + 5, nt + 25)
+        n = max(26.0, ty / 1.25)  # 從螢幕最上緣往下滑幾 px；每試一次用量到的比例修正
+        rx = 1.3
+        cur = None
+        on_bar = False
+        for attempt in range(6):
+            # 先把游標推到螢幕最上緣（位置會被邊界夾住，是固定的起點）
+            for _ in range(3):
+                self.adb.shell("input swipe %d %d %d %d 500" % (cx, cy + 260, cx, cy - 260))
+                nap(0.9)
+                cur = self.host_cursor()
+                if cur is None:
+                    return "unknown (the host cursor position could not be read)"
+                if cur[1] <= 2:
+                    break
+            # 橫向：移到標題列中間那一段的上方
+            for _ in range(5):
+                if band_x[0] <= cur[0] <= band_x[1]:
+                    break
+                sx = max(-420.0, min(420.0, (tx - cur[0]) / rx))
+                if abs(sx) < 40:
+                    sx = 40.0 if sx >= 0 else -40.0
+                self.adb.shell("input swipe %d %d %d %d %d" % (cx - sx / 2, cy, cx + sx / 2, cy, int(max(400, abs(sx) * 6))))
+                nap(0.9)
+                new = self.host_cursor()
+                if new is None:
+                    return "unknown (the host cursor position could not be read)"
+                if abs(new[0] - cur[0]) > 3:
+                    rx = max(0.2, min(8.0, abs(new[0] - cur[0]) / abs(sx)))
+                cur = new
+            # 直向：慢慢往下滑到標題列
+            self.adb.shell("input swipe %d %d %d %d 2000" % (cx, cy - n / 2, cx, cy + n / 2))
+            nap(1.0)
+            cur = self.host_cursor()
+            if cur is None:
+                return "unknown (the host cursor position could not be read)"
+            say("drag check: attempt %d, slid down %.0f px, host cursor %s, title bar x %d..%d y %d..%d" % (
+                attempt + 1, n, cur, band_x[0], band_x[1], band_y[0], band_y[1]))
+            if band_x[0] <= cur[0] <= band_x[1] and band_y[0] <= cur[1] <= band_y[1]:
+                on_bar = True
+                break
+            if cur[1] > 0:
+                n = max(24.0, min(400.0, n * ty / cur[1]))
+        if not on_bar:
+            return "not run (could not steer the host cursor onto Notepad's title bar, it is at %s)" % (cur,)
+        # 長按 0.7 秒（App 的門檻是 0.42 秒），再分六小步往右下移，放開
+        x0, y0 = cx, cy
+        parts = ["input motionevent DOWN %d %d" % (x0, y0), "sleep 0.7"]
+        for i in range(1, 7):
+            parts.append("input motionevent MOVE %d %d" % (x0 + 12 * i, y0 + 6 * i))
+        parts += ["sleep 0.3", "input motionevent UP %d %d" % (x0 + 72, y0 + 36)]
+        out = self.adb.shell("; ".join(parts), timeout=90).strip()
+        if out:
+            say("motionevent output: " + out[:300])
+        nap(2.0)
+        f1 = self.host_foreground()
+        c1 = self.host_cursor()
+        say("drag check: Notepad rect %s -> %s, host cursor %s -> %s" % (f0["rect"], f1["rect"], cur, c1))
+        self.shot("rh-13d-after-drag")
+        self.host_shot("rh-host-13d-after-drag")
+        self.touch_log("long-press drag")
+        if re.search(r"(?i)error|unknown command|exception", out):
+            return "not run (this emulator image does not take 'input motionevent')"
+        if f1["rect"] is None:
+            return "unknown (the host did not report Notepad's position after the drag)"
+        ml, mt, mr, mb = f1["rect"]
+        moved = abs(ml - nl) > 10 or abs(mt - nt) > 10
+        same_size = abs((mr - ml) - nw) <= 4 and abs((mb - mt) - (nb - nt)) <= 4
+        return bool(moved and same_size)
 
     def host_notepad_text(self):
         out = self.host("notepad-text")
@@ -670,6 +786,13 @@ class Driver:
                 results["TAP_OPENED_START_MENU"] = "unknown (%s)" % type(e).__name__
             say(self.host("activate").strip())
             nap(1.0)
+            # 長按拖曳：抓著記事本的標題列拖一段
+            try:
+                results["LONG_PRESS_DRAG_MOVED_WINDOW"] = self.drag_check()
+            except Exception as e:  # noqa: BLE001
+                results["LONG_PRESS_DRAG_MOVED_WINDOW"] = "unknown (%s)" % type(e).__name__
+            say(self.host("activate").strip())
+            nap(1.0)
 
         # 把鍵盤列收起來，截乾淨的直向和橫向
         self.ui.refresh()
@@ -792,11 +915,21 @@ class Driver:
         nap(0.8)
         self.ui.refresh()
         if self.ui.has("text_input") and self.ui.has("send_button"):
-            sx, sy = self.ui.center("send_button")
             self.tap("text_input")
+            nap(0.6)
             self.type_text(TYPED_2)
-            self.adb.shell("input tap %d %d" % (sx, sy))
-            nap(1.2)
+            # 橫向時軟鍵盤一出來，整排按鍵會被往上推；收掉鍵盤、重讀畫面之後才知道送出鈕在哪
+            self.hide_keyboard_if_shown()
+            nap(0.6)
+            self.ui.refresh()
+            if self.ui.has("send_button"):
+                self.tap("send_button")
+            else:
+                say("send button not found after typing: " + self.state_line())
+            nap(1.5)
+            self.ui.refresh()
+            if self.ui.has("keyboard_button"):
+                kx, ky = self.ui.center("keyboard_button")
         self.adb.shell("input tap %d %d" % (kx, ky))
         nap(0.6)
         self.adb.shell("input swipe %d %d %d %d 900" % (cx - 300, cy - 120, cx + 200, cy + 60))
@@ -812,7 +945,12 @@ class Driver:
         if os.path.exists(local) and os.path.getsize(local) > 20000:
             self.shots.append(local)
             say("clip: %d bytes" % os.path.getsize(local))
-        after = self.host_notepad_text()
+        after = None
+        for _ in range(4):
+            after = self.host_notepad_text()
+            if after is not None and TYPED_2 in after:
+                break
+            nap(2.0)
         if after is not None:
             say("SECOND_TEXT_ON_HOST %s" % (TYPED_2 in after))
 
