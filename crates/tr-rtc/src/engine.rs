@@ -18,6 +18,42 @@ use tr_proto::wire::MouseButton;
 const TOK_UDP: Token = Token(0);
 const TOK_WAKE: Token = Token(1);
 
+/// 丟幀引發的關鍵幀請求最短間隔。等關鍵幀的期間每一張進來的畫面都會想再要一次，
+/// 不擋的話每張畫面都送一次 PLI 和 request-keyframe。300 ms 是自己取的值，還沒在真機上量過。
+const KEYFRAME_REQUEST_MIN_INTERVAL: Duration = Duration::from_millis(300);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FrameGate {
+    Deliver,
+    DropAndRequestKeyframe,
+}
+
+/// 決定一張畫面要交給解碼器還是丟掉並要關鍵幀。
+///
+/// str0m 的 `contiguous == false` 只代表「這張之前有東西沒收到」，這張本身是完整的。
+/// 所以參數集齊全的關鍵幀就算前面斷過也能直接解，不必丟掉再要一張。
+fn gate_frame(awaiting_keyframe: &mut bool, contiguous: bool, decodable_alone: bool) -> FrameGate {
+    if decodable_alone {
+        *awaiting_keyframe = false;
+        return FrameGate::Deliver;
+    }
+    if !contiguous {
+        *awaiting_keyframe = true;
+    }
+    if *awaiting_keyframe {
+        FrameGate::DropAndRequestKeyframe
+    } else {
+        FrameGate::Deliver
+    }
+}
+
+fn keyframe_request_due(last_request_at: Option<Instant>, now: Instant) -> bool {
+    match last_request_at {
+        Some(at) => now.saturating_duration_since(at) >= KEYFRAME_REQUEST_MIN_INTERVAL,
+        None => true,
+    }
+}
+
 pub enum EngineCommand {
     PointerMove { x: f32, y: f32 },
     MouseButton { down: bool, btn: MouseButton, x: f32, y: f32 },
@@ -194,6 +230,7 @@ impl PreparedRtcSession {
                     pending_video_ready: false,
                     hold_video_ready: hold_vr,
                     last_frame_at: None,
+                    last_keyframe_request_at: None,
                     gateway: InputGateway::new(),
                     callbacks,
                 };
@@ -223,6 +260,7 @@ struct IoLoopRunner<C: SessionCallbacks> {
     pending_video_ready: bool,
     hold_video_ready: bool,
     last_frame_at: Option<Instant>,
+    last_keyframe_request_at: Option<Instant>,
     gateway: InputGateway,
     callbacks: C,
 }
@@ -230,6 +268,19 @@ struct IoLoopRunner<C: SessionCallbacks> {
 impl<C: SessionCallbacks> IoLoopRunner<C> {
     /// str0m 0.26.0 核心鐵律：每次狀態修改後立刻將 poll_output() 抽乾直到 Output::Timeout
     fn drain_until_timeout(&mut self) -> Result<Instant, RtcError> {
+        loop {
+            let (next_deadline, need_keyframe) = self.drain_once()?;
+            // 要關鍵幀會改動 Rtc 的狀態，所以送出請求後要再抽乾一輪；被節流擋下就不用
+            if need_keyframe && keyframe_request_due(self.last_keyframe_request_at, Instant::now()) {
+                self.trigger_keyframe_request()?;
+                continue;
+            }
+            return Ok(next_deadline);
+        }
+    }
+
+    /// 抽乾一輪 poll_output()。回傳下一次逾時時間，以及這一輪有沒有丟掉畫面、需要關鍵幀
+    fn drain_once(&mut self) -> Result<(Instant, bool), RtcError> {
         let mut need_pli_after_drain = false;
         let next_deadline = loop {
             match self.rtc.poll_output()? {
@@ -282,14 +333,10 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
             }
         };
 
-        if need_pli_after_drain {
-            self.trigger_keyframe_request()?;
-            return self.drain_until_timeout();
-        }
-        Ok(next_deadline)
+        Ok((next_deadline, need_pli_after_drain))
     }
 
-    /// 回傳 true 代表發生斷續掉包 (contiguous == false)，需立刻請求關鍵幀
+    /// 回傳 true 代表這張畫面被丟掉（前面斷過，或還在等關鍵幀），需要請求關鍵幀
     fn handle_inbound_media(&mut self, media: &MediaData) -> bool {
         let codec_kind = match media.params.spec().codec {
             Codec::H265 => VideoCodecKind::Hevc,
@@ -297,18 +344,12 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
             _ => return false,
         };
 
-        if !media.contiguous {
-            self.awaiting_keyframe = true;
-            return true;
-        }
-
         let au = ParsedAccessUnit::parse(&media.data, codec_kind);
-        if self.awaiting_keyframe {
-            if au.is_keyframe && au.has_complete_param_sets() {
-                self.awaiting_keyframe = false;
-            } else {
-                return true;
-            }
+        let decodable_alone = au.is_keyframe && au.has_complete_param_sets();
+        if gate_frame(&mut self.awaiting_keyframe, media.contiguous, decodable_alone)
+            == FrameGate::DropAndRequestKeyframe
+        {
+            return true;
         }
 
         self.last_frame_at = Some(Instant::now());
@@ -330,6 +371,7 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
 
     /// 雙路關鍵幀請求：RTCP PLI + DataChannel "request-keyframe"（每次修改後皆遵守單步抽乾規則）
     fn trigger_keyframe_request(&mut self) -> Result<(), RtcError> {
+        self.last_keyframe_request_at = Some(Instant::now());
         if let Some(mut writer) = self.rtc.writer(self.video_mid) {
             let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
         }
@@ -578,5 +620,49 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
 
     fn flow_after_mutation(&mut self) -> Result<Instant, RtcError> {
         self.flush_outbound_channels()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_keyframe_after_a_gap_is_delivered() {
+        let mut awaiting = false;
+        assert_eq!(gate_frame(&mut awaiting, false, true), FrameGate::Deliver);
+        assert!(!awaiting);
+    }
+
+    #[test]
+    fn delta_frame_after_a_gap_is_dropped_until_a_keyframe() {
+        let mut awaiting = false;
+        assert_eq!(gate_frame(&mut awaiting, false, false), FrameGate::DropAndRequestKeyframe);
+        assert!(awaiting);
+        // 後面接得上的差異幀一樣不能解，還是丟
+        assert_eq!(gate_frame(&mut awaiting, true, false), FrameGate::DropAndRequestKeyframe);
+        assert!(awaiting);
+        assert_eq!(gate_frame(&mut awaiting, true, true), FrameGate::Deliver);
+        assert!(!awaiting);
+        assert_eq!(gate_frame(&mut awaiting, true, false), FrameGate::Deliver);
+    }
+
+    #[test]
+    fn session_start_waits_for_the_first_keyframe() {
+        let mut awaiting = true;
+        assert_eq!(gate_frame(&mut awaiting, true, false), FrameGate::DropAndRequestKeyframe);
+        assert_eq!(gate_frame(&mut awaiting, true, true), FrameGate::Deliver);
+    }
+
+    #[test]
+    fn keyframe_requests_are_spaced_out() {
+        let t0 = Instant::now();
+        assert!(keyframe_request_due(None, t0));
+        assert!(!keyframe_request_due(Some(t0), t0));
+        assert!(!keyframe_request_due(
+            Some(t0),
+            t0 + KEYFRAME_REQUEST_MIN_INTERVAL - Duration::from_millis(1)
+        ));
+        assert!(keyframe_request_due(Some(t0), t0 + KEYFRAME_REQUEST_MIN_INTERVAL));
     }
 }
