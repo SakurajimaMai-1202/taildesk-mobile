@@ -1,5 +1,6 @@
 #[cfg(any(target_os = "android", feature = "host-typecheck"))]
 pub mod android_decoder;
+pub mod decoder_logic;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::IpAddr;
