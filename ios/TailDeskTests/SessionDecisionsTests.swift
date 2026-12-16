@@ -83,11 +83,17 @@ final class SessionDecisionsTests: XCTestCase {
         XCTAssertEqual(policy.effect(of: .unknown(kind: 99)), .ignore)
     }
 
+    // 測試不帶字串表，所以比的是字串表的鍵和參數，不是某個語言的文字（文字跟著裝置語言變）。
+    // 「Linux」寫在 notice_text_not_typed 和 notice_text_not_typed_some 這兩句的翻譯裡。
     func testTextNotSentNoticeMentionsCountAndLinux() {
-        let text = UserNotice.textNotSent(count: 3).text
-        XCTAssertTrue(text.contains("3"))
-        XCTAssertTrue(text.contains("Linux"))
-        XCTAssertFalse(UserNotice.textNotSent(count: 0).text.contains("0"))
+        XCTAssertEqual(
+            UserNotice.textNotSent(count: 3).message,
+            LocalizedMessage("notice_text_not_typed", "3")
+        )
+        // 不知道幾個字元時換一句不帶數字的，不會顯示成「0 個字元」
+        let unknownCount: LocalizedMessage = UserNotice.textNotSent(count: 0).message
+        XCTAssertEqual(unknownCount, LocalizedMessage("notice_text_not_typed_some"))
+        XCTAssertTrue(unknownCount.args.isEmpty)
     }
 
     // MARK: HTTP 狀態
@@ -150,7 +156,7 @@ final class SessionDecisionsTests: XCTestCase {
         let failure = AttemptFailure.http(status: 503, code: nil)
         XCTAssertEqual(
             policy.nextStep(after: failure, situation: situation()),
-            .stop(.connectFailed(detail: "主機回應 HTTP 503"))
+            .stop(.connectFailed(.httpStatus(503)))
         )
         XCTAssertEqual(
             policy.nextStep(after: failure, situation: situation(established: true)),
@@ -163,7 +169,7 @@ final class SessionDecisionsTests: XCTestCase {
     func testFirstAttemptFailuresDoNotRetry() {
         let policy = makePolicy()
         let fresh = situation()
-        XCTAssertEqual(policy.nextStep(after: .network, situation: fresh), .stop(.connectFailed(detail: "連不到主機")))
+        XCTAssertEqual(policy.nextStep(after: .network, situation: fresh), .stop(.connectFailed(.unreachable)))
         XCTAssertEqual(
             policy.nextStep(after: .prepareFailed(tailscaleRequired: true), situation: fresh),
             .stop(.noLocalInterface(tailscale: true))
@@ -174,7 +180,31 @@ final class SessionDecisionsTests: XCTestCase {
         )
         XCTAssertEqual(
             policy.nextStep(after: .engineError("boom"), situation: fresh),
-            .stop(.connectFailed(detail: "boom"))
+            .stop(.connectFailed(.engine("boom")))
+        )
+        // 核心給的錯誤訊息原樣接在「連線失敗」後面；其他原因接的是另一句要翻譯的話
+        XCTAssertEqual(
+            UserNotice.connectFailed(.engine("boom")).message,
+            LocalizedMessage(key: "end_connect_failed_detail", args: [LocalizedMessage.Argument.text("boom")])
+        )
+        XCTAssertEqual(
+            UserNotice.connectFailed(.httpStatus(503)).message,
+            LocalizedMessage(
+                key: "end_connect_failed_detail",
+                args: [LocalizedMessage.Argument.message(LocalizedMessage("fail_http_status", "503"))]
+            )
+        )
+        XCTAssertEqual(UserNotice.connectFailed(.unspecified).message, LocalizedMessage("end_connect_failed"))
+        XCTAssertEqual(UserNotice.connectFailed(.engine("")).message, LocalizedMessage("end_connect_failed"))
+        XCTAssertEqual(policy.nextStep(after: .badResponse, situation: fresh), .stop(.connectFailed(.badResponse)))
+        XCTAssertEqual(
+            policy.nextStep(after: .startFailed(code: -4), situation: fresh),
+            .stop(.connectFailed(.startFailed(code: -4)))
+        )
+        XCTAssertEqual(policy.nextStep(after: .connectTimeout, situation: fresh), .stop(.connectFailed(.timeout)))
+        XCTAssertEqual(
+            policy.nextStep(after: .connectionLost, situation: fresh),
+            .stop(.connectFailed(.lostBeforePicture))
         )
         for failure in [AttemptFailure.badResponse, .startFailed(code: -4), .connectTimeout, .connectionLost] {
             guard case .stop(.connectFailed) = policy.nextStep(after: failure, situation: fresh) else {

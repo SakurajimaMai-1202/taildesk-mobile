@@ -22,11 +22,11 @@ enum PointerSpeed: Int, CaseIterable {
     var title: String {
         switch self {
         case .slow:
-            return "慢"
+            return L("speed_slow")
         case .standard:
-            return "標準"
+            return L("speed_normal")
         case .fast:
-            return "快"
+            return L("speed_fast")
         }
     }
 }

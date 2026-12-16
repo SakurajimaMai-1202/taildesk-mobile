@@ -49,9 +49,9 @@ enum DemoState: String, CaseIterable {
         }
     }
 
-    static let hostLabel = "示範主機"
-    static let sampleError = "連不上主機，請確認位址和 Tailscale 連線"
-    static let sampleErrorCaption = "示範模式：範例訊息"
+    static var hostLabel: String { L("demo_host") }
+    static var sampleError: String { L("demo_sample_error") }
+    static var sampleErrorCaption: String { L("demo_sample_caption") }
 }
 
 /// 示範模式用的測試圖樣：深色格線、色條和角落的小標籤。整張都是 App 自己畫的，不是主機畫面。
@@ -114,7 +114,7 @@ final class DemoPatternView: UIView {
         context.restoreGState()
 
         // 角落的小標籤：這張是 App 自己畫的，不是主機畫面
-        let tag = "示範畫面" as NSString
+        let tag = L("demo_pattern_text") as NSString
         let tagAttributes: [NSAttributedString.Key: Any] = [
             .font: UIFont.systemFont(ofSize: 11, weight: .medium),
             .foregroundColor: Theme.Color.textSecondary,

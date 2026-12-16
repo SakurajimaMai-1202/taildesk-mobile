@@ -13,7 +13,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     private weak var connectContent: UIView?
     private let addressField = ThemedTextField(frame: .zero)
     private let tokenField = ThemedTextField(frame: .zero)
-    private let connectButton: PressableButton = Theme.makePrimaryButton(title: "連線")
+    private let connectButton: PressableButton = Theme.makePrimaryButton(title: L("connect"))
     private let errorLabel: UILabel = Theme.makeLabel("", font: Theme.Font.caption, color: Theme.Color.danger, lines: 0)
     private let sampleCaptionLabel: UILabel = Theme.makeLabel(
         DemoState.sampleErrorCaption,
@@ -22,8 +22,8 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         lines: 0
     )
     private let connectNoticeLabel: UILabel = Theme.makeLabel("", font: Theme.Font.caption, color: Theme.Color.warning, lines: 0)
-    private let settingsButton: PressableButton = Theme.makeQuietButton(title: "設定")
-    private let demoButton: PressableButton = Theme.makeQuietButton(title: "示範模式")
+    private let settingsButton: PressableButton = Theme.makeQuietButton(title: L("settings"))
+    private let demoButton: PressableButton = Theme.makeQuietButton(title: L("demo_mode"))
 
     // 工作階段頁
     private let sessionContainer = UIView()
@@ -43,7 +43,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         background: Theme.Color.surfaceHigh
     )
     private let disconnectButton: PressableButton = Theme.makePillButton(
-        title: "中斷",
+        title: L("disconnect"),
         textColor: Theme.Color.danger,
         background: Theme.Color.surfaceHigh
     )
@@ -54,7 +54,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     private let overlayTitle: UILabel = Theme.makeLabel("", font: Theme.Font.bodyStrong, color: Theme.Color.textPrimary)
     private let overlayDetail: UILabel = Theme.makeLabel("", font: Theme.Font.caption, color: Theme.Color.textSecondary, lines: 2)
     private let overlayStopButton: PressableButton = Theme.makePillButton(
-        title: "中斷",
+        title: L("disconnect"),
         textColor: Theme.Color.danger,
         background: Theme.Color.surfaceHigh
     )
@@ -65,7 +65,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     private let keyRow = KeyRowView(frame: .zero)
     private let textField = ThemedTextField(frame: .zero)
     private let sendButton: PressableButton = Theme.makePillButton(
-        title: "送出",
+        title: L("send"),
         textColor: Theme.Color.onAccent,
         background: Theme.Color.accent
     )
@@ -168,9 +168,9 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         connectContainer.addSubview(connectScroll)
 
         let wordmark: UILabel = Theme.makeLabel("TailDesk", font: Theme.Font.title, color: Theme.Color.textPrimary)
-        let subtitle: UILabel = Theme.makeLabel("連到 TailRemote 主機", font: Theme.Font.body, color: Theme.Color.textSecondary)
+        let subtitle: UILabel = Theme.makeLabel(L("connect_subtitle"), font: Theme.Font.body, color: Theme.Color.textSecondary)
 
-        addressField.setPlaceholder("https://…（Serve）或 http://位址:連接埠（Direct）")
+        addressField.setPlaceholder(L("host_hint"))
         addressField.keyboardType = .URL
         addressField.textContentType = .URL
         addressField.autocapitalizationType = .none
@@ -179,23 +179,23 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         addressField.clearButtonMode = .whileEditing
         addressField.returnKeyType = .next
         addressField.delegate = self
-        addressField.accessibilityLabel = "主機位址"
+        addressField.accessibilityLabel = L("host_label")
         addressField.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
-        tokenField.setPlaceholder("沒有就留空")
+        tokenField.setPlaceholder(L("token_hint"))
         tokenField.isSecureTextEntry = true
         tokenField.autocapitalizationType = .none
         tokenField.autocorrectionType = .no
         tokenField.spellCheckingType = .no
         tokenField.returnKeyType = .go
         tokenField.delegate = self
-        tokenField.accessibilityLabel = "權杖"
+        tokenField.accessibilityLabel = L("token_label")
         tokenField.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
-        let addressLabel: UILabel = Theme.makeLabel("主機位址", font: Theme.Font.section, color: Theme.Color.textSecondary)
-        let tokenLabel: UILabel = Theme.makeLabel("權杖", font: Theme.Font.section, color: Theme.Color.textSecondary)
+        let addressLabel: UILabel = Theme.makeLabel(L("host_label"), font: Theme.Font.section, color: Theme.Color.textSecondary)
+        let tokenLabel: UILabel = Theme.makeLabel(L("token_label"), font: Theme.Font.section, color: Theme.Color.textSecondary)
         let tokenHelper: UILabel = Theme.makeLabel(
-            "Direct 模式才需要，只留在這個畫面，不會存到手機",
+            L("token_helper"),
             font: Theme.Font.caption,
             color: Theme.Color.textTertiary,
             lines: 0
@@ -231,7 +231,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         quietRow.spacing = 8
 
         let footer: UILabel = Theme.makeLabel(
-            "版本 \(AppInfo.versionText) · \(AppInfo.license)",
+            L("footer", AppInfo.versionText, AppInfo.license),
             font: Theme.Font.caption,
             color: Theme.Color.textTertiary
         )
@@ -315,7 +315,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         statusChip.isAccessibilityElement = true
         statusChip.setContentHuggingPriority(.required, for: .horizontal)
 
-        demoChip.text = "示範模式"
+        demoChip.text = L("demo_mode")
         demoChip.font = UIFont.systemFont(ofSize: 13, weight: .medium)
         demoChip.textColor = Theme.Color.accent
         demoChip.padding = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
@@ -328,7 +328,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         demoChip.setContentHuggingPriority(.required, for: .horizontal)
         demoChip.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        keyboardButton.accessibilityLabel = "按鍵列和文字輸入"
+        keyboardButton.accessibilityLabel = L("keyboard_panel")
         keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
         sasButton.addTarget(self, action: #selector(sasTapped), for: .touchUpInside)
         // 只有 Windows 主機有這個功能，知道平台之前先藏著
@@ -401,7 +401,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
             self?.keyTapped(code: code)
         }
 
-        textField.setPlaceholder("輸入文字後按送出，會打到主機上")
+        textField.setPlaceholder(L("text_hint"))
         textField.autocapitalizationType = .none
         textField.autocorrectionType = .no
         textField.returnKeyType = .send
@@ -543,27 +543,27 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
             setError(nil)
         case .connecting:
             active = true
-            chipText = "連線中"
+            chipText = L("chip_connecting")
             pulsing = true
             overlayShown = true
-            overlayTitle.text = "連線中"
+            overlayTitle.text = L("overlay_connecting")
             overlayDetail.text = hostText
             overlayDetail.isHidden = hostText.isEmpty
             overlayStopButton.isHidden = true
         case .connected:
             active = true
-            chipText = "已連線"
+            chipText = L("chip_connected")
             chipColor = Theme.Color.success
         case .unstable:
             active = true
-            chipText = "連線不穩"
+            chipText = L("chip_unstable")
         case .reconnecting(let attempt):
             active = true
-            chipText = "重新連線中"
+            chipText = L("chip_reconnecting")
             pulsing = true
             overlayShown = true
-            overlayTitle.text = "重新連線中"
-            overlayDetail.text = "第 \(attempt) 次"
+            overlayTitle.text = L("overlay_reconnecting")
+            overlayDetail.text = L("overlay_attempt", String(attempt))
             overlayDetail.isHidden = false
             overlayStopButton.isHidden = false
         case .failed(let message):
@@ -584,7 +584,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         setOverlay(visible: overlayShown, animated: animated && active)
 
         demoChip.isHidden = !isDemo
-        let stopTitle: String = isDemo ? "離開示範" : "中斷"
+        let stopTitle: String = isDemo ? L("demo_exit") : L("disconnect")
         disconnectButton.setTitle(stopTitle, for: .normal)
         overlayStopButton.setTitle(stopTitle, for: .normal)
         sasButton.isHidden = isDemo || !active || !(controller?.isWindowsHost ?? false)
@@ -792,7 +792,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         guard let controller = controller, demo == nil else { return }
         let address: String = (addressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !address.isEmpty else {
-            setError("請先輸入主機網址")
+            setError(L("problem_empty"))
             return
         }
         view.endEditing(true)

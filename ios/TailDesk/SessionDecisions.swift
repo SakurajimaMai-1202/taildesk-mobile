@@ -71,6 +71,77 @@ enum CoreEvent: Equatable {
     }
 }
 
+/// 一則要翻譯的訊息：字串表（Localizable.strings）裡的鍵，加上要填進去的參數。
+/// 這個檔案只決定「要說哪一句」，不放任何語言的文字；真正的文字由 App 那邊的 `L10n.swift` 去查。
+/// 這樣單元測試不用帶字串表，結果也不會跟著裝置語言變。
+struct LocalizedMessage: Equatable {
+    enum Argument: Equatable {
+        /// 原樣填進去的文字（數字先轉成字串，字串表裡一律用 %@）
+        case text(String)
+        /// 另一則要先翻好再填進去的訊息
+        indirect case message(LocalizedMessage)
+    }
+
+    let key: String
+    let args: [Argument]
+
+    init(key: String, args: [Argument] = []) {
+        self.key = key
+        self.args = args
+    }
+
+    /// 只有文字參數時的簡寫
+    init(_ key: String, _ texts: String...) {
+        self.key = key
+        self.args = texts.map { Argument.text($0) }
+    }
+}
+
+/// 第一次連線就失敗時，「連線失敗」後面要接的原因
+enum ConnectFailureReason: Equatable {
+    /// 沒有更多可以說的
+    case unspecified
+    /// 連不到主機
+    case unreachable
+    /// 主機的回應讀不懂
+    case badResponse
+    /// 主機回了 200 以外的狀態
+    case httpStatus(Int)
+    /// `tr_session_start_ios` 的回傳值不是 0
+    case startFailed(code: Int32)
+    /// 啟動之後一直沒有連上
+    case timeout
+    /// 核心回報的錯誤訊息，原樣顯示，不翻譯
+    case engine(String)
+    /// 還沒看到畫面連線就中斷了
+    case lostBeforePicture
+
+    /// 接在「連線失敗：」後面的那一段；nil 表示只顯示「連線失敗」
+    var detail: LocalizedMessage.Argument? {
+        switch self {
+        case .unspecified:
+            return nil
+        case .unreachable:
+            return LocalizedMessage.Argument.message(LocalizedMessage("fail_unreachable"))
+        case .badResponse:
+            return LocalizedMessage.Argument.message(LocalizedMessage("fail_bad_response"))
+        case .httpStatus(let status):
+            return LocalizedMessage.Argument.message(LocalizedMessage("fail_http_status", String(status)))
+        case .startFailed(let code):
+            return LocalizedMessage.Argument.message(LocalizedMessage("fail_start_failed", String(code)))
+        case .timeout:
+            return LocalizedMessage.Argument.message(LocalizedMessage("fail_timeout"))
+        case .engine(let message):
+            if message.isEmpty {
+                return nil
+            }
+            return LocalizedMessage.Argument.text(message)
+        case .lostBeforePicture:
+            return LocalizedMessage.Argument.message(LocalizedMessage("fail_lost_before_picture"))
+        }
+    }
+}
+
 /// 給使用者看的訊息
 enum UserNotice: Equatable {
     case invalidAddress
@@ -84,7 +155,7 @@ enum UserNotice: Equatable {
     case noDisplay
     case cannotDecode
     case gaveUpReconnecting
-    case connectFailed(detail: String)
+    case connectFailed(ConnectFailureReason)
     case noLocalInterface(tailscale: Bool)
     case textNotSent(count: Int)
     case sasSent
@@ -92,48 +163,52 @@ enum UserNotice: Equatable {
     case hevcFallback
     case untestedHostVersion(String)
 
-    var text: String {
+    /// 這則訊息在字串表裡的鍵和參數。畫面上的文字是 `text`（在 App 的 `L10n.swift`）。
+    var message: LocalizedMessage {
         switch self {
         case .invalidAddress:
-            return "網址格式不對，要以 http:// 或 https:// 開頭"
+            return LocalizedMessage("end_invalid_address")
         case .tokenRequired:
-            return "主機要求權杖，或權杖已經失效，請重新輸入"
+            return LocalizedMessage("end_need_token")
         case .forbidden:
-            return "主機拒絕連線（403）。請確認網址和主機顯示的一樣，而且不是經由 Funnel 連入"
+            return LocalizedMessage("end_forbidden")
         case .displayNotFound:
-            return "主機上找不到要連的螢幕"
+            return LocalizedMessage("end_display_not_found")
         case .reverseControl:
-            return "主機正在控制另一台電腦，現在不能連線"
+            return LocalizedMessage("end_reverse_control")
         case .hostBusy:
-            return "主機的連線數已滿，或權杖錯誤次數太多，請稍後再試"
+            return LocalizedMessage("end_host_busy")
         case .rejected(let status):
-            return "主機不接受這次連線（HTTP \(status)）"
+            return LocalizedMessage("end_host_refused", String(status))
         case .hostPermissionsMissing:
-            return "主機還沒有螢幕錄製或控制輸入的權限，請先在主機上開啟"
+            return LocalizedMessage("end_host_not_ready")
         case .noDisplay:
-            return "主機沒有回報任何螢幕"
+            return LocalizedMessage("end_no_display")
         case .cannotDecode:
-            return "這台裝置解不出主機送來的畫面"
+            return LocalizedMessage("end_cannot_decode")
         case .gaveUpReconnecting:
-            return "重新連線一直沒有成功，已經停止。請檢查網路後再連一次"
-        case .connectFailed(let detail):
-            return detail.isEmpty ? "連線失敗" : "連線失敗：\(detail)"
+            return LocalizedMessage("end_gave_up")
+        case .connectFailed(let reason):
+            if let detail = reason.detail {
+                return LocalizedMessage(key: "end_connect_failed_detail", args: [detail])
+            }
+            return LocalizedMessage("end_connect_failed")
         case .noLocalInterface(let tailscale):
             return tailscale
-                ? "找不到 Tailscale 的位址，請確認這台裝置的 Tailscale 已經連線"
-                : "找不到可以用的網路介面"
+                ? LocalizedMessage("end_no_tailscale_address")
+                : LocalizedMessage("end_no_local_address")
         case .textNotSent(let count):
             return count > 0
-                ? "有 \(count) 個字元無法在 Linux 主機上輸入（Linux 主機只能輸入美式鍵盤打得出來的字元）"
-                : "有些字元無法在 Linux 主機上輸入（Linux 主機只能輸入美式鍵盤打得出來的字元）"
+                ? LocalizedMessage("notice_text_not_typed", String(count))
+                : LocalizedMessage("notice_text_not_typed_some")
         case .sasSent:
-            return "已送出 Ctrl+Alt+Del"
+            return LocalizedMessage("notice_sas_sent")
         case .sasFailed:
-            return "主機沒有送出 Ctrl+Alt+Del"
+            return LocalizedMessage("notice_sas_failed")
         case .hevcFallback:
-            return "這台裝置解不出 HEVC，改用 H.264 重新連線"
+            return LocalizedMessage("notice_fallback_h264")
         case .untestedHostVersion(let version):
-            return "主機版本 \(version) 沒有測試過，可能不相容"
+            return LocalizedMessage("notice_unverified_host", version)
         }
     }
 }
@@ -311,21 +386,21 @@ struct SessionPolicy {
         case .prepareFailed(let tailscaleRequired):
             return .noLocalInterface(tailscale: tailscaleRequired)
         case .network:
-            return .connectFailed(detail: "連不到主機")
+            return .connectFailed(.unreachable)
         case .badResponse:
-            return .connectFailed(detail: "主機的回應讀不懂")
+            return .connectFailed(.badResponse)
         case .http(let status, _):
-            return .connectFailed(detail: "主機回應 HTTP \(status)")
+            return .connectFailed(.httpStatus(status))
         case .startFailed(let code):
-            return .connectFailed(detail: "無法啟動工作階段（\(code)）")
+            return .connectFailed(.startFailed(code: code))
         case .connectTimeout:
-            return .connectFailed(detail: "等不到主機的回應。Direct 模式請確認已允許這個 App 使用區域網路")
+            return .connectFailed(.timeout)
         case .engineError(let message):
-            return .connectFailed(detail: message)
+            return .connectFailed(.engine(message))
         case .connectionLost:
-            return .connectFailed(detail: "還沒看到畫面連線就中斷了")
+            return .connectFailed(.lostBeforePicture)
         case .invalidAddress, .hostNotReady, .noDisplay:
-            return .connectFailed(detail: "")
+            return .connectFailed(.unspecified)
         }
     }
 

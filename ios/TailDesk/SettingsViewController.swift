@@ -19,7 +19,7 @@ enum AppInfo {
 final class SettingsViewController: UIViewController {
     private let settings = AppSettings.shared
     private let speedControl = UISegmentedControl(items: PointerSpeed.allCases.map { $0.title })
-    private let scrollControl = UISegmentedControl(items: ["自然", "反向"])
+    private let scrollControl = UISegmentedControl(items: [L("scroll_natural"), L("scroll_reverse")])
     private let hapticsSwitch = UISwitch()
     private let keepAwakeSwitch = UISwitch()
 
@@ -30,8 +30,8 @@ final class SettingsViewController: UIViewController {
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = Theme.Color.bg
 
-        let titleLabel = Theme.makeLabel("設定", font: UIFont.systemFont(ofSize: 22, weight: .semibold), color: Theme.Color.textPrimary)
-        let doneButton = Theme.makeQuietButton(title: "完成")
+        let titleLabel = Theme.makeLabel(L("settings"), font: UIFont.systemFont(ofSize: 22, weight: .semibold), color: Theme.Color.textPrimary)
+        let doneButton = Theme.makeQuietButton(title: L("done"))
         doneButton.setTitleColor(Theme.Color.accent, for: .normal)
         doneButton.addTarget(self, action: #selector(doneTapped), for: .touchUpInside)
         doneButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -54,28 +54,28 @@ final class SettingsViewController: UIViewController {
         keepAwakeSwitch.addTarget(self, action: #selector(keepAwakeChanged), for: .valueChanged)
 
         let pointerCard = card([
-            stackedRow(title: "指標速度", detail: "手指移動多少，游標跟著走多遠", control: speedControl),
+            stackedRow(title: L("settings_pointer_speed"), detail: L("settings_pointer_speed_detail"), control: speedControl),
             divider(),
-            stackedRow(title: "捲動方向", detail: "自然：內容跟著兩根手指走", control: scrollControl),
+            stackedRow(title: L("settings_scroll_direction"), detail: L("settings_scroll_direction_detail"), control: scrollControl),
         ])
         let feelCard = card([
-            inlineRow(title: "觸覺回饋", detail: "點擊、開始拖曳時輕震一下", accessory: hapticsSwitch),
+            inlineRow(title: L("settings_haptics"), detail: L("settings_haptics_detail"), accessory: hapticsSwitch),
             divider(),
-            inlineRow(title: "連線時螢幕保持開啟", detail: "連線中不讓手機自動鎖定", accessory: keepAwakeSwitch),
+            inlineRow(title: L("settings_keep_screen_on"), detail: L("settings_keep_screen_on_detail"), accessory: keepAwakeSwitch),
         ])
         let aboutCard = card([
-            inlineRow(title: "版本", detail: nil, accessory: valueLabel(AppInfo.versionText)),
+            inlineRow(title: L("about_version"), detail: nil, accessory: valueLabel(AppInfo.versionText)),
             divider(),
-            inlineRow(title: "授權", detail: nil, accessory: valueLabel(AppInfo.license)),
+            inlineRow(title: L("about_licence"), detail: nil, accessory: valueLabel(AppInfo.license)),
         ])
 
         let content = UIStackView(arrangedSubviews: [
             header,
-            sectionLabel("操作"),
+            sectionLabel(L("settings_section_pointer")),
             pointerCard,
-            sectionLabel("手感"),
+            sectionLabel(L("settings_section_feel")),
             feelCard,
-            sectionLabel("關於"),
+            sectionLabel(L("settings_about")),
             aboutCard,
         ])
         content.axis = .vertical

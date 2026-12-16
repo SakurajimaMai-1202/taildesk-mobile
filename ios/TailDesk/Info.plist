@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>$(DEVELOPMENT_LANGUAGE)</string>
+    <string>en</string>
     <key>CFBundleDisplayName</key>
     <string>TailDesk</string>
     <key>CFBundleExecutable</key>
@@ -57,8 +57,9 @@
     <!--
         Direct 模式會連到同一個區域網路上的主機（HTTP 信令和 UDP 影像），iOS 會問使用者要不要允許，
         這段文字就是那個詢問視窗的說明。經由 Tailscale 連線不需要這個權限。沒有用 Bonjour。
+        這裡放英文（預設語言），其他語言在 Resources 底下各語言的 .lproj/InfoPlist.strings。
     -->
     <key>NSLocalNetworkUsageDescription</key>
-    <string>用 Direct 模式連到同一個區域網路上的主機時，需要存取區域網路來傳送畫面和操作。</string>
+    <string>In Direct mode, TailDesk needs local network access to send the picture and your input to a host on the same network.</string>
 </dict>
 </plist>
