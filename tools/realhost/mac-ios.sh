@@ -80,14 +80,32 @@ if [ "$PHASE" = "host" ]; then
   killall tccd 2>/dev/null || true
 
   section 'download and verify'
-  gh release download "$VERSION" -R "$REPO" -D "$dl" -p '*.dmg' -p '*SHA256*' -p '*.sha256' 2>&1 | head -5
-  dmg="$(ls "$dl"/*.dmg 2>/dev/null | head -1)"
-  if [ -z "$dmg" ]; then echo 'MAC_RESULT: no dmg in the release'; exit 1; fi
-  sum="$(shasum -a 256 "$dmg" | awk '{print $1}')"
-  if cat "$dl"/*SHA256* "$dl"/*.sha256 2>/dev/null | grep -qi "$sum"; then
-    echo "  $(basename "$dmg"): sha256 matches the published sum"
-  else
-    echo 'MAC_RESULT: stopped, the download does not match its published checksum'; exit 1
+  # 下載偶爾會不完整（2026-12-16 有一次對不上校驗碼，同一份腳本二十分鐘前是對的）。
+  # 最多抓三次；三次都對不上就停，絕不安裝沒驗過的檔案
+  verified=''
+  for attempt in 1 2 3; do
+    rm -rf "${dl:?}"; mkdir -p "$dl"
+    rc=0
+    gh release download "$VERSION" -R "$REPO" -D "$dl" -p '*.dmg' -p '*SHA256*' -p '*.sha256' > "$work/download.log" 2>&1 || rc=$?
+    head -5 "$work/download.log"
+    echo "  attempt $attempt: gh exit $rc, files: $(ls "$dl" 2>/dev/null | wc -l | tr -d ' ')"
+    for f in "$dl"/*; do [ -f "$f" ] && echo "    $(basename "$f") $(stat -f %z "$f") bytes"; done
+    dmg="$(ls "$dl"/*.dmg 2>/dev/null | head -1)"
+    if [ -n "$dmg" ]; then
+      sum="$(shasum -a 256 "$dmg" | awk '{print $1}')"
+      if cat "$dl"/*SHA256* "$dl"/*.sha256 2>/dev/null | grep -qi "$sum"; then
+        echo "  $(basename "$dmg"): sha256 matches the published sum"
+        verified=1
+        break
+      fi
+      echo "  attempt $attempt: sha256 of the download is not in the published sums"
+    else
+      echo "  attempt $attempt: no dmg downloaded"
+    fi
+    sleep $((attempt * 10))
+  done
+  if [ -z "$verified" ]; then
+    echo 'MAC_RESULT: stopped, the download does not match its published checksum (3 attempts)'; exit 1
   fi
 
   section install
