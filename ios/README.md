@@ -1,6 +1,6 @@
 # TailDesk iOS
 
-`taildesk-mobile` 的 iOS 這一層：一個畫面的 App，Rust 核心（`crates/tr-ffi`）經由 C 介面
+`taildesk-mobile` 的 iOS 這一層：UIKit 寫的 App（連線頁、工作階段頁、設定），Rust 核心（`crates/tr-ffi`）經由 C 介面
 `include/taildesk_ffi.h` 連結進來。
 
 **現況：在雲端的模擬器上建置、啟動過；沒有簽章、沒有上過實機、沒有對任何主機連過線。**
@@ -8,6 +8,7 @@ GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提�
 `project.yml` 產生得出專案，`TailDeskTests` 的 27 個測試通過，`tr-ffi` 對 `aarch64-apple-ios-sim` 建出靜態函式庫，
 `TailDesk` 對模擬器建置並連結成功（`CODE_SIGNING_ALLOWED=NO`），App 在 iPhone 模擬器上啟動、15 秒後行程還在。
 沒有對實機的編譯目標（`aarch64-apple-ios`）建置過；手勢、解碼、鍵盤、重連都沒有實測。
+這兩輪之後加的深色介面、按鍵列、設定、示範模式和 6 個新測試，還沒有在這裡記錄任何建置或測試結果。
 
 ## 內容
 
@@ -15,11 +16,16 @@ GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提�
 |---|---|
 | `project.yml` | XcodeGen 的專案描述（Xcode 專案檔不放進版本控制） |
 | `TailDesk/AppDelegate.swift` | App 進入點和 SceneDelegate |
-| `TailDesk/MainViewController.swift` | 唯一的畫面：主機網址、權杖、連線／中斷、遠端畫面、文字輸入列、Ctrl+Alt+Del |
+| `TailDesk/MainViewController.swift` | 主畫面，兩頁互相淡入淡出：連線頁（主機位址、權杖、連線、設定、示範模式）和工作階段頁（頂端列、遠端畫面、特殊按鍵列、文字列） |
+| `TailDesk/Theme.swift` | 顏色、圓角、字級、動畫時間，和共用的按鈕、輸入框 |
+| `TailDesk/KeyRowView.swift` | 特殊按鍵列（Esc、Tab、修飾鍵、方向鍵、F1 到 F12） |
+| `TailDesk/SettingsViewController.swift`、`TailDesk/AppSettings.swift` | 設定頁和它存在 `UserDefaults` 的值（鍵名以 `taildesk.` 開頭，不存任何機密） |
+| `TailDesk/DemoMode.swift` | 示範模式：不連網路，畫面是 App 自己畫的測試圖樣，頂端列一直標著「示範模式」。啟動參數 `-demo <connect\|error\|connecting\|reconnecting\|unstable\|session\|keys\|settings>` |
+| `TailDesk/PerfProbe.swift` | 量測用：`-demo` 啟動時把啟動到第一個畫面的時間寫到 Documents 的 `perf-probe.txt`；加 `-perfProbe 1` 另外跑約 4 秒的動畫並記錄每一格的間隔 |
 | `TailDesk/SessionController.swift` | 管一個工作階段從頭到尾；所有 `tr_session_*` 呼叫都在這個檔案的 `NativeSession` 裡 |
 | `TailDesk/SessionDecisions.swift` | 「遇到什麼事、下一步做什麼」的判斷，不依賴 UIKit |
 | `TailDesk/VideoDecoderPipeline.swift` | VideoToolbox 解碼，畫到 `AVSampleBufferDisplayLayer` |
-| `TailDesk/RemoteSessionView.swift` | 觸控板式的游標和手勢 |
+| `TailDesk/RemoteSessionView.swift` | 觸控板式的游標和手勢，以及點擊、拖曳、捲動的回饋圖層 |
 | `TailDesk/TailRemoteApiClient.swift` | 主機的 HTTP 信令 |
 | `TailDesk/TailscaleNetProbe.swift` | 找這台裝置的 Tailscale 位址 |
 | `TailDesk/Info.plist`、`TailDesk/TailDesk-Bridging-Header.h` | App 設定、讓 Swift 看到 C 標頭檔 |
@@ -68,7 +74,7 @@ xcodebuild test -project TailDesk.xcodeproj -scheme TailDeskTests \
   -destination 'platform=iOS Simulator,name=<模擬器名稱>'
 ```
 
-測試 target 只編 `SessionDecisions.swift` 和測試本身，不需要 App，也不需要 Rust 函式庫。這些測試在雲端跑過，27 個通過。
+測試 target 只編 `SessionDecisions.swift` 和測試本身，不需要 App，也不需要 Rust 函式庫。上面寫的那兩輪跑的是當時的 27 個測試，都通過；之後加的 6 個（修飾鍵狀態、指標速度）還沒有紀錄。
 
 ## 使用
 
@@ -121,5 +127,5 @@ Direct 模式是對 `http://位址:連接埠` 發請求（沒有 TLS），iOS �
   各自從哪一版 iOS 開始有，是憑印象寫的（17.4 和 17.0），用 `#available` 包著。
 - App 進背景後 iOS 會暫停程式，連線會斷；回到前景時靠重連接回來，沒有做背景保持連線。
 - 雙指碰下去會立刻送出右鍵，接著移動就變成捲動；這是原本的手勢行為，沒有改。
-- 游標形狀只處理了 `text`（畫成直線）和 `none`（變淡），其他都畫成圓點。
-- 沒有實體鍵盤、修飾鍵、剪貼簿、聲音、多螢幕切換。
+- 游標形狀只處理了 `text`（畫成直線）和 `none`（變淡），其他都畫成箭頭。
+- 沒有實體鍵盤、剪貼簿、聲音、多螢幕切換。修飾鍵只有畫面上按鍵列的 Ctrl、Alt、Shift、Meta（點一下按住，送出下一個鍵或文字後放開）。

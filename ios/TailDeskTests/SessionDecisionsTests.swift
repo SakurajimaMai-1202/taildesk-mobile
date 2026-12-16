@@ -389,4 +389,91 @@ final class SessionDecisionsTests: XCTestCase {
         XCTAssertEqual(point.y, 65, accuracy: 0.0001)
         XCTAssertEqual(TrackpadCursor.position(of: .zero, in: rect), CGPoint(x: 10, y: 40))
     }
+
+    // MARK: 黏滯修飾鍵
+
+    func testStickyModifierIsHeldUntilNextKeyThenReleased() {
+        var sticky = StickyModifiers()
+        let down = sticky.toggle(.control)
+        XCTAssertEqual(down, [StickyModifiers.KeyEvent(code: "ControlLeft", down: true, mask: 2)])
+        XCTAssertTrue(sticky.isHeld(.control))
+        XCTAssertEqual(sticky.mask, 2)
+
+        let events = sticky.tap(code: "KeyC")
+        XCTAssertEqual(events, [
+            StickyModifiers.KeyEvent(code: "KeyC", down: true, mask: 2),
+            StickyModifiers.KeyEvent(code: "KeyC", down: false, mask: 2),
+            StickyModifiers.KeyEvent(code: "ControlLeft", down: false, mask: 0),
+        ])
+        XCTAssertTrue(sticky.isEmpty)
+        XCTAssertEqual(sticky.mask, 0)
+    }
+
+    func testStickyModifierSecondTapReleasesIt() {
+        var sticky = StickyModifiers()
+        _ = sticky.toggle(.shift)
+        let up = sticky.toggle(.shift)
+        XCTAssertEqual(up, [StickyModifiers.KeyEvent(code: "ShiftLeft", down: false, mask: 0)])
+        XCTAssertFalse(sticky.isHeld(.shift))
+        // 沒有按住任何修飾鍵時，一般按鍵就只是按一下
+        XCTAssertEqual(sticky.tap(code: "Escape"), [
+            StickyModifiers.KeyEvent(code: "Escape", down: true, mask: 0),
+            StickyModifiers.KeyEvent(code: "Escape", down: false, mask: 0),
+        ])
+    }
+
+    func testStickyModifiersReleaseInReverseOrder() {
+        var sticky = StickyModifiers()
+        _ = sticky.toggle(.control)
+        let altDown = sticky.toggle(.alt)
+        XCTAssertEqual(altDown, [StickyModifiers.KeyEvent(code: "AltLeft", down: true, mask: 6)])
+
+        let events = sticky.tap(code: "Delete")
+        XCTAssertEqual(events, [
+            StickyModifiers.KeyEvent(code: "Delete", down: true, mask: 6),
+            StickyModifiers.KeyEvent(code: "Delete", down: false, mask: 6),
+            StickyModifiers.KeyEvent(code: "AltLeft", down: false, mask: 2),
+            StickyModifiers.KeyEvent(code: "ControlLeft", down: false, mask: 0),
+        ])
+        XCTAssertTrue(sticky.isEmpty)
+    }
+
+    func testStickyReleaseAllAndForget() {
+        var sticky = StickyModifiers()
+        _ = sticky.toggle(.meta)
+        _ = sticky.toggle(.shift)
+        XCTAssertEqual(sticky.releaseAll(), [
+            StickyModifiers.KeyEvent(code: "ShiftLeft", down: false, mask: 8),
+            StickyModifiers.KeyEvent(code: "MetaLeft", down: false, mask: 0),
+        ])
+        XCTAssertEqual(sticky.releaseAll(), [])
+
+        _ = sticky.toggle(.alt)
+        sticky.forget()
+        XCTAssertTrue(sticky.isEmpty)
+        XCTAssertEqual(sticky.mask, 0)
+    }
+
+    func testStickyTapWithModifierCodeToggles() {
+        var sticky = StickyModifiers()
+        XCTAssertEqual(sticky.tap(code: "MetaLeft"), [
+            StickyModifiers.KeyEvent(code: "MetaLeft", down: true, mask: 8),
+        ])
+        XCTAssertTrue(sticky.isHeld(.meta))
+        XCTAssertEqual(sticky.tap(code: ""), [])
+        XCTAssertTrue(sticky.isHeld(.meta))
+    }
+
+    func testCursorAdvanceAppliesSpeedMultiplier() {
+        let start = CGPoint(x: 0.5, y: 0.5)
+        let size = CGSize(width: 400, height: 300)
+        let standard = TrackpadCursor.advance(start, dx: 8, dy: 0, pictureSize: size)
+        let fast = TrackpadCursor.advance(start, dx: 8, dy: 0, pictureSize: size, speed: 1.4)
+        let slow = TrackpadCursor.advance(start, dx: 8, dy: 0, pictureSize: size, speed: 0.7)
+        XCTAssertEqual(fast.x - 0.5, (standard.x - 0.5) * 1.4, accuracy: 0.0001)
+        XCTAssertEqual(slow.x - 0.5, (standard.x - 0.5) * 0.7, accuracy: 0.0001)
+        // 不合理的倍率當成 1
+        XCTAssertEqual(TrackpadCursor.advance(start, dx: 8, dy: 0, pictureSize: size, speed: 0), standard)
+        XCTAssertEqual(TrackpadCursor.advance(start, dx: 8, dy: 0, pictureSize: size, speed: .nan), standard)
+    }
 }

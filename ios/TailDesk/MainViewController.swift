@@ -1,31 +1,157 @@
 import UIKit
 
-/// 唯一的畫面：主機位址和權杖、連線／中斷、遠端畫面、把文字送到主機的輸入列。
-final class MainViewController: UIViewController, SessionControllerDelegate, UITextFieldDelegate {
-    private let addressField = UITextField()
-    private let tokenField = UITextField()
-    private let connectButton = UIButton(type: .system)
-    private let statusLabel = UILabel()
-    private let noticeLabel = UILabel()
+/// App 的主畫面，裡面有兩頁，互相淡入淡出：
+/// - 連線頁：主機位址、權杖、連線、設定、示範模式
+/// - 工作階段頁：頂端列（狀態、按鍵列開關、Ctrl+Alt+Del、中斷）、遠端畫面、底部的特殊按鍵列和文字列
+///
+/// 連線的流程都在 `SessionController`；這裡只負責把它的狀態畫出來、把按鈕轉成呼叫。
+final class MainViewController: UIViewController, SessionControllerDelegate, UITextFieldDelegate, PerfProbeHost {
+    // 連線頁
+    private let connectContainer = UIView()
+    private let connectScroll = UIScrollView()
+    private let addressField = ThemedTextField(frame: .zero)
+    private let tokenField = ThemedTextField(frame: .zero)
+    private let connectButton: PressableButton = Theme.makePrimaryButton(title: "連線")
+    private let errorLabel: UILabel = Theme.makeLabel("", font: Theme.Font.caption, color: Theme.Color.danger, lines: 0)
+    private let sampleCaptionLabel: UILabel = Theme.makeLabel(
+        DemoState.sampleErrorCaption,
+        font: Theme.Font.caption,
+        color: Theme.Color.accent,
+        lines: 0
+    )
+    private let connectNoticeLabel: UILabel = Theme.makeLabel("", font: Theme.Font.caption, color: Theme.Color.warning, lines: 0)
+    private let settingsButton: PressableButton = Theme.makeQuietButton(title: "設定")
+    private let demoButton: PressableButton = Theme.makeQuietButton(title: "示範模式")
+
+    // 工作階段頁
+    private let sessionContainer = UIView()
+    private let topBar = UIView()
+    private let statusChip = UIView()
+    private let statusDot = UIView()
+    private let statusLabel: UILabel = Theme.makeLabel(
+        "",
+        font: UIFont.systemFont(ofSize: 13, weight: .medium),
+        color: Theme.Color.textPrimary
+    )
+    private let demoChip = PaddedLabel()
+    private let keyboardButton: PressableButton = Theme.makeIconButton(systemName: "keyboard")
+    private let sasButton: PressableButton = Theme.makePillButton(
+        title: "Ctrl+Alt+Del",
+        textColor: Theme.Color.textPrimary,
+        background: Theme.Color.surfaceHigh
+    )
+    private let disconnectButton: PressableButton = Theme.makePillButton(
+        title: "中斷",
+        textColor: Theme.Color.danger,
+        background: Theme.Color.surfaceHigh
+    )
     private let canvas = RemoteTouchCanvasView()
-    private let textField = UITextField()
-    private let sendButton = UIButton(type: .system)
-    private let hideKeyboardButton = UIButton(type: .system)
-    private let sasButton = UIButton(type: .system)
-    private let inputRow = UIStackView()
+    private let overlay = UIView()
+    private let overlayCard = UIView()
+    private let overlaySpinner = UIActivityIndicatorView(style: .medium)
+    private let overlayTitle: UILabel = Theme.makeLabel("", font: Theme.Font.bodyStrong, color: Theme.Color.textPrimary)
+    private let overlayDetail: UILabel = Theme.makeLabel("", font: Theme.Font.caption, color: Theme.Color.textSecondary, lines: 2)
+    private let overlayStopButton: PressableButton = Theme.makePillButton(
+        title: "中斷",
+        textColor: Theme.Color.danger,
+        background: Theme.Color.surfaceHigh
+    )
+    private let toastLabel = PaddedLabel()
+    private let bottomPanel = UIView()
+    private let panelUnderlay = UIView()
+    private let panelStack = UIStackView()
+    private let keyRow = KeyRowView(frame: .zero)
+    private let textField = ThemedTextField(frame: .zero)
+    private let sendButton: PressableButton = Theme.makePillButton(
+        title: "送出",
+        textColor: Theme.Color.onAccent,
+        background: Theme.Color.accent
+    )
+    private var panelCollapsed: NSLayoutConstraint?
 
     private var controller: SessionController?
     private var noticeClearWork: DispatchWorkItem?
+    private var sticky = StickyModifiers()
+    private let keyHaptic = UISelectionFeedbackGenerator()
+
+    /// 畫面上現在呈現的狀態（示範模式時不是 controller 的狀態）
+    private var displayState: SessionController.State = .idle
+    /// 不是 nil 就是在示範模式的工作階段頁
+    private var demo: DemoState?
+    private var hostText = ""
+    private var showingSession = false
+    private var pageToken: Int = 0
+    private var panelOpen = false
+    private var overlayVisible = false
+    private var toastVisible = false
+    private var dotPulsing = false
+    private var appearedOnce = false
+    private var openSettingsOnAppear = false
 
     /// 一則訊息在畫面上留幾秒
     private static let noticeSeconds: TimeInterval = 8
 
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = Theme.Color.bg
 
-        addressField.placeholder = "主機網址：https://… （Serve）或 http://位址:連接埠（Direct）"
-        addressField.borderStyle = .roundedRect
+        buildConnectPage()
+        buildSessionPage()
+
+        sessionContainer.isHidden = true
+        sessionContainer.alpha = 0
+
+        let session = SessionController(canvas: canvas)
+        session.delegate = self
+        controller = session
+
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(appDidBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(settingsChanged), name: AppSettings.didChange, object: nil)
+
+        render(session.state, animated: false)
+        applyLaunchDemo()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !appearedOnce else { return }
+        appearedOnce = true
+        if openSettingsOnAppear {
+            openSettingsOnAppear = false
+            presentSettings(animated: false, expanded: true)
+        }
+        // 等一輪 runloop，第一個畫面送出去之後才算
+        DispatchQueue.main.async { [weak self] in
+            let host: PerfProbeHost? = self
+            PerfProbe.firstFrameReached(host: host)
+        }
+    }
+
+    // MARK: 連線頁
+
+    private func buildConnectPage() {
+        connectContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(connectContainer)
+
+        connectScroll.translatesAutoresizingMaskIntoConstraints = false
+        connectScroll.alwaysBounceVertical = true
+        connectScroll.keyboardDismissMode = .interactive
+        connectScroll.contentInsetAdjustmentBehavior = .always
+        connectScroll.showsVerticalScrollIndicator = false
+        connectContainer.addSubview(connectScroll)
+
+        let wordmark: UILabel = Theme.makeLabel("TailDesk", font: Theme.Font.title, color: Theme.Color.textPrimary)
+        let subtitle: UILabel = Theme.makeLabel("連到 TailRemote 主機", font: Theme.Font.body, color: Theme.Color.textSecondary)
+
+        addressField.setPlaceholder("https://…（Serve）或 http://位址:連接埠（Direct）")
         addressField.keyboardType = .URL
         addressField.textContentType = .URL
         addressField.autocapitalizationType = .none
@@ -34,152 +160,746 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         addressField.clearButtonMode = .whileEditing
         addressField.returnKeyType = .next
         addressField.delegate = self
+        addressField.accessibilityLabel = "主機位址"
+        addressField.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
-        tokenField.placeholder = "權杖（Direct 模式才需要，不會被儲存）"
-        tokenField.borderStyle = .roundedRect
+        tokenField.setPlaceholder("沒有就留空")
         tokenField.isSecureTextEntry = true
         tokenField.autocapitalizationType = .none
         tokenField.autocorrectionType = .no
         tokenField.spellCheckingType = .no
         tokenField.returnKeyType = .go
         tokenField.delegate = self
+        tokenField.accessibilityLabel = "權杖"
+        tokenField.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
-        connectButton.setTitle("連線", for: .normal)
+        let addressLabel: UILabel = Theme.makeLabel("主機位址", font: Theme.Font.section, color: Theme.Color.textSecondary)
+        let tokenLabel: UILabel = Theme.makeLabel("權杖", font: Theme.Font.section, color: Theme.Color.textSecondary)
+        let tokenHelper: UILabel = Theme.makeLabel(
+            "Direct 模式才需要，只留在這個畫面，不會存到手機",
+            font: Theme.Font.caption,
+            color: Theme.Color.textTertiary,
+            lines: 0
+        )
+
+        errorLabel.isHidden = true
+        sampleCaptionLabel.isHidden = true
+        connectNoticeLabel.isHidden = true
         connectButton.addTarget(self, action: #selector(connectTapped), for: .touchUpInside)
 
-        statusLabel.font = .preferredFont(forTextStyle: .footnote)
-        statusLabel.textColor = .secondaryLabel
-        statusLabel.numberOfLines = 2
+        let cardStack = UIStackView(arrangedSubviews: [
+            addressLabel, addressField, tokenLabel, tokenField, tokenHelper,
+            errorLabel, sampleCaptionLabel, connectNoticeLabel, connectButton,
+        ])
+        cardStack.axis = .vertical
+        cardStack.spacing = 8
+        cardStack.setCustomSpacing(16, after: addressField)
+        cardStack.setCustomSpacing(16, after: tokenHelper)
+        cardStack.setCustomSpacing(4, after: errorLabel)
+        cardStack.setCustomSpacing(16, after: sampleCaptionLabel)
+        cardStack.setCustomSpacing(16, after: connectNoticeLabel)
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
 
-        noticeLabel.font = .preferredFont(forTextStyle: .footnote)
-        noticeLabel.textColor = .systemOrange
-        noticeLabel.numberOfLines = 0
-        noticeLabel.isHidden = true
+        let card = UIView()
+        Theme.styleCard(card)
+        card.addSubview(cardStack)
 
-        textField.placeholder = "輸入文字後按送出，會打到主機上"
-        textField.borderStyle = .roundedRect
+        settingsButton.addTarget(self, action: #selector(settingsTapped), for: .touchUpInside)
+        demoButton.addTarget(self, action: #selector(demoTapped), for: .touchUpInside)
+        let quietRow = UIStackView(arrangedSubviews: [settingsButton, demoButton])
+        quietRow.axis = .horizontal
+        quietRow.distribution = .fillEqually
+        quietRow.spacing = 8
+
+        let footer: UILabel = Theme.makeLabel(
+            "版本 \(AppInfo.versionText) · \(AppInfo.license)",
+            font: Theme.Font.caption,
+            color: Theme.Color.textTertiary
+        )
+        footer.textAlignment = .center
+
+        let content = UIStackView(arrangedSubviews: [wordmark, subtitle, card, quietRow, footer])
+        content.axis = .vertical
+        content.spacing = 8
+        content.setCustomSpacing(4, after: wordmark)
+        content.setCustomSpacing(24, after: subtitle)
+        content.setCustomSpacing(8, after: card)
+        content.setCustomSpacing(16, after: quietRow)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        connectScroll.addSubview(content)
+
+        let page: CGFloat = Theme.Space.page
+        let preferredWidth: NSLayoutConstraint = content.widthAnchor.constraint(
+            equalTo: connectScroll.frameLayoutGuide.widthAnchor,
+            constant: -2 * page
+        )
+        preferredWidth.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            connectContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            connectContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            connectContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            // 鍵盤出來時整頁往上縮，欄位可以捲到鍵盤上方
+            connectContainer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+
+            connectScroll.topAnchor.constraint(equalTo: connectContainer.topAnchor),
+            connectScroll.bottomAnchor.constraint(equalTo: connectContainer.bottomAnchor),
+            connectScroll.leadingAnchor.constraint(equalTo: connectContainer.leadingAnchor),
+            connectScroll.trailingAnchor.constraint(equalTo: connectContainer.trailingAnchor),
+
+            connectScroll.contentLayoutGuide.widthAnchor.constraint(equalTo: connectScroll.frameLayoutGuide.widthAnchor),
+            content.topAnchor.constraint(equalTo: connectScroll.contentLayoutGuide.topAnchor, constant: 40),
+            content.bottomAnchor.constraint(equalTo: connectScroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            content.centerXAnchor.constraint(equalTo: connectScroll.contentLayoutGuide.centerXAnchor),
+            content.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+            content.widthAnchor.constraint(lessThanOrEqualTo: connectScroll.frameLayoutGuide.widthAnchor, constant: -2 * page),
+            preferredWidth,
+
+            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: page),
+            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -page),
+            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: page),
+            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -page),
+        ])
+    }
+
+    // MARK: 工作階段頁
+
+    private func buildSessionPage() {
+        sessionContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(sessionContainer)
+
+        // 頂端列
+        topBar.backgroundColor = Theme.Color.surface.withAlphaComponent(0.94)
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        let topLine = UIView()
+        topLine.backgroundColor = Theme.Color.stroke
+        topLine.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(topLine)
+
+        statusChip.backgroundColor = Theme.Color.surfaceHigh
+        statusChip.layer.cornerRadius = 15
+        statusChip.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.layer.cornerRadius = 4
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.lineBreakMode = .byTruncatingTail
+        statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        statusChip.addSubview(statusDot)
+        statusChip.addSubview(statusLabel)
+        statusChip.isAccessibilityElement = true
+        statusChip.setContentHuggingPriority(.required, for: .horizontal)
+
+        demoChip.text = "示範模式"
+        demoChip.font = UIFont.systemFont(ofSize: 13, weight: .medium)
+        demoChip.textColor = Theme.Color.accent
+        demoChip.padding = UIEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        demoChip.backgroundColor = Theme.Color.accent.withAlphaComponent(0.16)
+        demoChip.layer.borderWidth = 1
+        demoChip.layer.borderColor = Theme.Color.accent.withAlphaComponent(0.55).cgColor
+        demoChip.layer.cornerRadius = 15
+        demoChip.layer.masksToBounds = true
+        demoChip.isHidden = true
+        demoChip.setContentHuggingPriority(.required, for: .horizontal)
+        demoChip.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        keyboardButton.accessibilityLabel = "按鍵列和文字輸入"
+        keyboardButton.addTarget(self, action: #selector(keyboardTapped), for: .touchUpInside)
+        sasButton.addTarget(self, action: #selector(sasTapped), for: .touchUpInside)
+        // 只有 Windows 主機有這個功能，知道平台之前先藏著
+        sasButton.isHidden = true
+        disconnectButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
+
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(UILayoutPriority(1), for: .horizontal)
+        spacer.setContentCompressionResistancePriority(UILayoutPriority(1), for: .horizontal)
+
+        let barStack = UIStackView(arrangedSubviews: [statusChip, demoChip, spacer, keyboardButton, sasButton, disconnectButton])
+        barStack.axis = .horizontal
+        barStack.spacing = 8
+        barStack.alignment = .center
+        barStack.translatesAutoresizingMaskIntoConstraints = false
+        topBar.addSubview(barStack)
+
+        // 遠端畫面
+        canvas.translatesAutoresizingMaskIntoConstraints = false
+
+        // 連線中／重新連線中的卡片，蓋在遠端畫面上
+        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        overlay.isHidden = true
+        overlay.alpha = 0
+        Theme.styleCard(overlayCard)
+        overlayCard.translatesAutoresizingMaskIntoConstraints = false
+        overlaySpinner.color = Theme.Color.textPrimary
+        overlaySpinner.hidesWhenStopped = false
+        overlayTitle.textAlignment = .center
+        overlayDetail.textAlignment = .center
+        overlayDetail.lineBreakMode = .byTruncatingMiddle
+        overlayStopButton.addTarget(self, action: #selector(disconnectTapped), for: .touchUpInside)
+        let overlayStack = UIStackView(arrangedSubviews: [overlaySpinner, overlayTitle, overlayDetail, overlayStopButton])
+        overlayStack.axis = .vertical
+        overlayStack.alignment = .center
+        overlayStack.spacing = 8
+        overlayStack.setCustomSpacing(12, after: overlaySpinner)
+        overlayStack.setCustomSpacing(16, after: overlayDetail)
+        overlayStack.translatesAutoresizingMaskIntoConstraints = false
+        overlayCard.addSubview(overlayStack)
+        overlay.addSubview(overlayCard)
+
+        // 工作階段中的提示（頂端列下面）
+        toastLabel.font = Theme.Font.caption
+        toastLabel.textColor = Theme.Color.warning
+        toastLabel.numberOfLines = 0
+        toastLabel.textAlignment = .center
+        toastLabel.backgroundColor = Theme.Color.surfaceHigh.withAlphaComponent(0.96)
+        toastLabel.layer.cornerRadius = 12
+        toastLabel.layer.borderWidth = 1
+        toastLabel.layer.borderColor = Theme.Color.stroke.cgColor
+        toastLabel.layer.masksToBounds = true
+        toastLabel.translatesAutoresizingMaskIntoConstraints = false
+        toastLabel.isHidden = true
+        toastLabel.alpha = 0
+
+        // 底部：特殊按鍵列 + 文字列
+        panelUnderlay.backgroundColor = Theme.Color.surface
+        panelUnderlay.translatesAutoresizingMaskIntoConstraints = false
+        panelUnderlay.alpha = 0
+        bottomPanel.backgroundColor = Theme.Color.surface
+        bottomPanel.clipsToBounds = true
+        bottomPanel.translatesAutoresizingMaskIntoConstraints = false
+        let panelLine = UIView()
+        panelLine.backgroundColor = Theme.Color.stroke
+        panelLine.translatesAutoresizingMaskIntoConstraints = false
+
+        keyRow.onKey = { [weak self] code in
+            self?.keyTapped(code: code)
+        }
+
+        textField.setPlaceholder("輸入文字後按送出，會打到主機上")
         textField.autocapitalizationType = .none
         textField.autocorrectionType = .no
         textField.returnKeyType = .send
         textField.delegate = self
-
-        sendButton.setTitle("送出", for: .normal)
+        textField.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        sendButton.pressedBackground = Theme.Color.accentPressed
         sendButton.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
-        hideKeyboardButton.setTitle("收鍵盤", for: .normal)
-        hideKeyboardButton.addTarget(self, action: #selector(hideKeyboardTapped), for: .touchUpInside)
-        sasButton.setTitle("Ctrl+Alt+Del", for: .normal)
-        sasButton.addTarget(self, action: #selector(sasTapped), for: .touchUpInside)
-        // 只有 Windows 主機有這個功能，知道平台之前先藏著
-        sasButton.isHidden = true
 
-        let controlRow = UIStackView(arrangedSubviews: [connectButton, statusLabel])
-        controlRow.axis = .horizontal
-        controlRow.spacing = 12
-        controlRow.alignment = .center
-        connectButton.setContentHuggingPriority(.required, for: .horizontal)
-        connectButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let textRow = UIStackView(arrangedSubviews: [textField, sendButton])
+        textRow.axis = .horizontal
+        textRow.spacing = 8
+        textRow.alignment = .center
+        textRow.isLayoutMarginsRelativeArrangement = true
+        textRow.layoutMargins = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
 
-        inputRow.axis = .horizontal
-        inputRow.spacing = 8
-        inputRow.alignment = .center
-        inputRow.addArrangedSubview(textField)
-        inputRow.addArrangedSubview(sendButton)
-        inputRow.addArrangedSubview(hideKeyboardButton)
-        inputRow.addArrangedSubview(sasButton)
-        for button in [sendButton, hideKeyboardButton, sasButton] {
-            button.setContentHuggingPriority(.required, for: .horizontal)
-            button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        }
-        inputRow.isHidden = true
+        panelStack.axis = .vertical
+        panelStack.spacing = 8
+        panelStack.addArrangedSubview(keyRow)
+        panelStack.addArrangedSubview(textRow)
+        panelStack.translatesAutoresizingMaskIntoConstraints = false
+        bottomPanel.addSubview(panelStack)
+        bottomPanel.addSubview(panelLine)
 
-        let header = UIStackView(arrangedSubviews: [addressField, tokenField, controlRow, noticeLabel])
-        header.axis = .vertical
-        header.spacing = 6
-        header.isLayoutMarginsRelativeArrangement = true
-        header.layoutMargins = UIEdgeInsets(top: 6, left: 12, bottom: 0, right: 12)
+        sessionContainer.addSubview(canvas)
+        sessionContainer.addSubview(overlay)
+        sessionContainer.addSubview(panelUnderlay)
+        sessionContainer.addSubview(bottomPanel)
+        sessionContainer.addSubview(topBar)
+        sessionContainer.addSubview(toastLabel)
 
-        let footer = UIStackView(arrangedSubviews: [inputRow])
-        footer.axis = .vertical
-        footer.isLayoutMarginsRelativeArrangement = true
-        footer.layoutMargins = UIEdgeInsets(top: 0, left: 12, bottom: 6, right: 12)
+        let collapsed: NSLayoutConstraint = bottomPanel.heightAnchor.constraint(equalToConstant: 0)
+        collapsed.isActive = true
+        panelCollapsed = collapsed
+        let panelBottom: NSLayoutConstraint = panelStack.bottomAnchor.constraint(equalTo: bottomPanel.bottomAnchor, constant: -8)
+        panelBottom.priority = UILayoutPriority(999)
+        let overlayPreferredWidth: NSLayoutConstraint = overlayCard.widthAnchor.constraint(equalToConstant: 260)
+        overlayPreferredWidth.priority = .defaultHigh
 
-        let root = UIStackView(arrangedSubviews: [header, canvas, footer])
-        root.axis = .vertical
-        root.spacing = 6
-        root.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(root)
-
-        // 多出來的高度都給遠端畫面
-        canvas.setContentHuggingPriority(UILayoutPriority(1), for: .vertical)
-        canvas.setContentCompressionResistancePriority(UILayoutPriority(1), for: .vertical)
-        header.setContentHuggingPriority(.required, for: .vertical)
-        footer.setContentHuggingPriority(.required, for: .vertical)
+        let safe: UILayoutGuide = view.safeAreaLayoutGuide
+        let hairline: CGFloat = 1.0 / max(1.0, UIScreen.main.scale)
 
         NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            root.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            // 鍵盤出來時整個版面往上縮，輸入列留在鍵盤上方
-            root.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
+            sessionContainer.topAnchor.constraint(equalTo: view.topAnchor),
+            sessionContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            sessionContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            sessionContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            topBar.topAnchor.constraint(equalTo: sessionContainer.topAnchor),
+            topBar.leadingAnchor.constraint(equalTo: sessionContainer.leadingAnchor),
+            topBar.trailingAnchor.constraint(equalTo: sessionContainer.trailingAnchor),
+            barStack.topAnchor.constraint(equalTo: safe.topAnchor, constant: 7),
+            barStack.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: -7),
+            barStack.heightAnchor.constraint(equalToConstant: 34),
+            barStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 12),
+            barStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -12),
+            topLine.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            topLine.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            topLine.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
+            topLine.heightAnchor.constraint(equalToConstant: hairline),
+
+            statusChip.heightAnchor.constraint(equalToConstant: 30),
+            statusDot.widthAnchor.constraint(equalToConstant: 8),
+            statusDot.heightAnchor.constraint(equalToConstant: 8),
+            statusDot.leadingAnchor.constraint(equalTo: statusChip.leadingAnchor, constant: 10),
+            statusDot.centerYAnchor.constraint(equalTo: statusChip.centerYAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: statusDot.trailingAnchor, constant: 6),
+            statusLabel.trailingAnchor.constraint(equalTo: statusChip.trailingAnchor, constant: -12),
+            statusLabel.centerYAnchor.constraint(equalTo: statusChip.centerYAnchor),
+            demoChip.heightAnchor.constraint(equalToConstant: 30),
+
+            canvas.topAnchor.constraint(equalTo: topBar.bottomAnchor),
+            canvas.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            canvas.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            canvas.bottomAnchor.constraint(equalTo: bottomPanel.topAnchor),
+
+            overlay.topAnchor.constraint(equalTo: canvas.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: canvas.bottomAnchor),
+            overlay.leadingAnchor.constraint(equalTo: canvas.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: canvas.trailingAnchor),
+            overlayCard.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+            overlayCard.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+            overlayPreferredWidth,
+            overlayCard.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 20),
+            overlayStack.topAnchor.constraint(equalTo: overlayCard.topAnchor, constant: 24),
+            overlayStack.bottomAnchor.constraint(equalTo: overlayCard.bottomAnchor, constant: -20),
+            overlayStack.leadingAnchor.constraint(equalTo: overlayCard.leadingAnchor, constant: 20),
+            overlayStack.trailingAnchor.constraint(equalTo: overlayCard.trailingAnchor, constant: -20),
+
+            toastLabel.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
+            toastLabel.centerXAnchor.constraint(equalTo: sessionContainer.centerXAnchor),
+            toastLabel.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 16),
+            toastLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 440),
+
+            bottomPanel.leadingAnchor.constraint(equalTo: sessionContainer.leadingAnchor),
+            bottomPanel.trailingAnchor.constraint(equalTo: sessionContainer.trailingAnchor),
+            // 鍵盤出來時整個底部往上移，文字列留在鍵盤上方
+            bottomPanel.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            panelStack.topAnchor.constraint(equalTo: bottomPanel.topAnchor, constant: 8),
+            panelStack.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            panelStack.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            panelBottom,
+            panelLine.topAnchor.constraint(equalTo: bottomPanel.topAnchor),
+            panelLine.leadingAnchor.constraint(equalTo: bottomPanel.leadingAnchor),
+            panelLine.trailingAnchor.constraint(equalTo: bottomPanel.trailingAnchor),
+            panelLine.heightAnchor.constraint(equalToConstant: hairline),
+
+            panelUnderlay.topAnchor.constraint(equalTo: bottomPanel.topAnchor),
+            panelUnderlay.bottomAnchor.constraint(equalTo: sessionContainer.bottomAnchor),
+            panelUnderlay.leadingAnchor.constraint(equalTo: sessionContainer.leadingAnchor),
+            panelUnderlay.trailingAnchor.constraint(equalTo: sessionContainer.trailingAnchor),
         ])
-
-        let session = SessionController(canvas: canvas)
-        session.delegate = self
-        controller = session
-        render(session.state)
     }
 
-    // MARK: 按鈕
+    // MARK: 狀態
 
-    private var sessionIsActive: Bool {
-        guard let state = controller?.state else { return false }
-        switch state {
-        case .idle, .failed:
-            return false
-        case .connecting, .connected, .unstable, .reconnecting:
+    private var inputAllowed: Bool {
+        switch displayState {
+        case .connected, .unstable:
             return true
+        case .idle, .connecting, .reconnecting, .failed:
+            return false
         }
     }
 
-    @objc private func connectTapped() {
-        guard let controller = controller else { return }
-        if sessionIsActive {
-            controller.stop()
+    /// 把一個狀態畫到畫面上。示範模式時傳進來的是示範的狀態
+    private func render(_ state: SessionController.State, animated: Bool) {
+        displayState = state
+        let isDemo: Bool = demo != nil
+
+        let active: Bool
+        var chipText = ""
+        var chipColor: UIColor = Theme.Color.warning
+        var pulsing = false
+        var overlayShown = false
+
+        switch state {
+        case .idle:
+            active = false
+            setError(nil)
+        case .connecting:
+            active = true
+            chipText = "連線中"
+            pulsing = true
+            overlayShown = true
+            overlayTitle.text = "連線中"
+            overlayDetail.text = hostText
+            overlayDetail.isHidden = hostText.isEmpty
+            overlayStopButton.isHidden = true
+        case .connected:
+            active = true
+            chipText = "已連線"
+            chipColor = Theme.Color.success
+        case .unstable:
+            active = true
+            chipText = "連線不穩"
+        case .reconnecting(let attempt):
+            active = true
+            chipText = "重新連線中"
+            pulsing = true
+            overlayShown = true
+            overlayTitle.text = "重新連線中"
+            overlayDetail.text = "第 \(attempt) 次"
+            overlayDetail.isHidden = false
+            overlayStopButton.isHidden = false
+        case .failed(let message):
+            active = false
+            setError(message)
+        }
+
+        if active {
+            statusLabel.text = chipText
+            statusDot.backgroundColor = chipColor
+            statusChip.accessibilityLabel = chipText
+            setDotPulsing(pulsing)
+            clearConnectNotice()
+        } else {
+            setDotPulsing(false)
+            hideToast(animated: false)
+        }
+        setOverlay(visible: overlayShown, animated: animated && active)
+
+        demoChip.isHidden = !isDemo
+        let stopTitle: String = isDemo ? "離開示範" : "中斷"
+        disconnectButton.setTitle(stopTitle, for: .normal)
+        overlayStopButton.setTitle(stopTitle, for: .normal)
+        sasButton.isHidden = isDemo || !active || !(controller?.isWindowsHost ?? false)
+
+        // 還沒連上（或正在重連）時按鍵和文字送不出去，先讓它們不能按
+        let allowed: Bool = inputAllowed
+        panelStack.isUserInteractionEnabled = allowed
+        panelStack.alpha = allowed ? 1.0 : 0.45
+        if !allowed {
+            if !sticky.isEmpty {
+                // 工作階段不在了，核心已經自己放開所有按鍵
+                sticky.forget()
+                refreshStickyKeys()
+            }
+            if textField.isFirstResponder {
+                textField.resignFirstResponder()
+            }
+        }
+        if !active {
+            setPanel(open: false, animated: false)
+        }
+
+        setPage(session: active, animated: animated)
+        updateIdleTimer()
+    }
+
+    /// 看遠端畫面時不讓螢幕自己關掉（可以在設定裡關掉這個行為；示範模式不算）
+    private func updateIdleTimer() {
+        let realSession: Bool
+        switch controller?.state ?? .idle {
+        case .idle, .failed:
+            realSession = false
+        case .connecting, .connected, .unstable, .reconnecting:
+            realSession = true
+        }
+        UIApplication.shared.isIdleTimerDisabled = realSession && demo == nil && AppSettings.shared.keepScreenOn
+    }
+
+    private func setPage(session: Bool, animated: Bool) {
+        guard session != showingSession else { return }
+        showingSession = session
+        pageToken += 1
+        let token: Int = pageToken
+        let incoming: UIView = session ? sessionContainer : connectContainer
+        let outgoing: UIView = session ? connectContainer : sessionContainer
+
+        incoming.isHidden = false
+        guard animated else {
+            incoming.alpha = 1
+            incoming.transform = .identity
+            outgoing.alpha = 0
+            outgoing.isHidden = true
             return
         }
-        let address = (addressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !address.isEmpty else {
-            showNotice("請先輸入主機網址")
+        incoming.transform = CGAffineTransform(scaleX: 0.98, y: 0.98)
+        UIView.animate(
+            withDuration: Theme.Motion.screen,
+            delay: 0,
+            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+            animations: {
+                incoming.alpha = 1
+                incoming.transform = .identity
+                outgoing.alpha = 0
+            },
+            completion: { [weak self] _ in
+                guard let self = self, token == self.pageToken else { return }
+                outgoing.isHidden = true
+            }
+        )
+    }
+
+    private func setOverlay(visible: Bool, animated: Bool) {
+        if visible {
+            overlaySpinner.startAnimating()
+        }
+        guard visible != overlayVisible else { return }
+        overlayVisible = visible
+        if visible {
+            overlay.isHidden = false
+        }
+        let finish: () -> Void = { [weak self] in
+            guard let self = self, !self.overlayVisible else { return }
+            self.overlay.isHidden = true
+            self.overlaySpinner.stopAnimating()
+        }
+        guard animated else {
+            overlay.alpha = visible ? 1 : 0
+            finish()
             return
         }
-        view.endEditing(true)
-        clearNotice()
-        controller.connect(address: address, token: tokenField.text)
+        UIView.animate(
+            withDuration: Theme.Motion.overlay,
+            delay: 0,
+            options: [.curveEaseOut, .beginFromCurrentState],
+            animations: {
+                self.overlay.alpha = visible ? 1 : 0
+            },
+            completion: { _ in
+                finish()
+            }
+        )
     }
 
-    @objc private func sendTapped() {
-        sendTypedText()
+    private func setDotPulsing(_ on: Bool) {
+        dotPulsing = on
+        statusDot.layer.removeAnimation(forKey: "pulse")
+        guard on else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1.0
+        pulse.toValue = 0.3
+        pulse.duration = 0.7
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        statusDot.layer.add(pulse, forKey: "pulse")
     }
 
-    @objc private func hideKeyboardTapped() {
-        view.endEditing(true)
+    // MARK: 底部的按鍵列和文字列
+
+    private func setPanel(open: Bool, animated: Bool) {
+        guard open != panelOpen else { return }
+        panelOpen = open
+        if !open && textField.isFirstResponder {
+            textField.resignFirstResponder()
+        }
+        keyboardButton.normalBackground = open ? Theme.Color.accent : Theme.Color.surfaceHigh
+        keyboardButton.pressedBackground = open ? Theme.Color.accentPressed : Theme.Color.stroke
+        keyboardButton.tintColor = open ? Theme.Color.onAccent : Theme.Color.textPrimary
+        let traits: UIAccessibilityTraits = open ? [.button, .selected] : [.button]
+        keyboardButton.accessibilityTraits = traits
+        panelCollapsed?.isActive = !open
+        let apply: () -> Void = {
+            self.panelUnderlay.alpha = open ? 1 : 0
+            self.view.layoutIfNeeded()
+        }
+        guard animated else {
+            panelUnderlay.alpha = open ? 1 : 0
+            return
+        }
+        UIView.animate(
+            withDuration: Theme.Motion.screen,
+            delay: 0,
+            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+            animations: apply,
+            completion: nil
+        )
     }
 
-    @objc private func sasTapped() {
-        controller?.sendCtrlAltDel()
+    private func refreshStickyKeys() {
+        var codes: Set<String> = []
+        for modifier in sticky.held {
+            codes.insert(modifier.code)
+        }
+        keyRow.setHighlighted(codes: codes)
+    }
+
+    /// 把按鍵事件送給主機。示範模式什麼都不送
+    private func dispatchKeys(_ events: [StickyModifiers.KeyEvent]) {
+        guard demo == nil, !events.isEmpty else { return }
+        controller?.send(keyEvents: events)
+    }
+
+    private func keyTapped(code: String) {
+        guard inputAllowed else { return }
+        let events: [StickyModifiers.KeyEvent] = sticky.tap(code: code)
+        dispatchKeys(events)
+        refreshStickyKeys()
+        if AppSettings.shared.hapticsEnabled {
+            keyHaptic.selectionChanged()
+        }
     }
 
     /// 把輸入列裡已經確定的文字送到主機。輸入列是空的就送一個 Enter。
     private func sendTypedText() {
         // 輸入法還在組字（注音、倉頡選字中）時不送，等使用者確定
         guard textField.markedTextRange == nil else { return }
-        let text = textField.text ?? ""
+        guard inputAllowed else { return }
+        let text: String = textField.text ?? ""
         if text.isEmpty {
-            controller?.sendEnter()
-        } else {
-            controller?.sendText(text)
-            textField.text = ""
+            if sticky.isEmpty {
+                if demo == nil {
+                    controller?.sendEnter()
+                }
+            } else {
+                // 有按住的修飾鍵：Enter 要帶著它們一起送，送完就放開
+                dispatchKeys(sticky.tap(code: "Enter"))
+                refreshStickyKeys()
+            }
+            return
         }
+        if demo == nil {
+            controller?.sendText(text)
+        }
+        textField.text = ""
+        // 送出文字之後，按住的修飾鍵就放開
+        if !sticky.isEmpty {
+            dispatchKeys(sticky.releaseAll())
+            refreshStickyKeys()
+        }
+    }
+
+    // MARK: 按鈕
+
+    @objc private func connectTapped() {
+        guard let controller = controller, demo == nil else { return }
+        let address: String = (addressField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else {
+            setError("請先輸入主機網址")
+            return
+        }
+        view.endEditing(true)
+        setError(nil)
+        clearNotice()
+        hostText = address
+        controller.connect(address: address, token: tokenField.text)
+    }
+
+    @objc private func disconnectTapped() {
+        if demo != nil {
+            exitDemo()
+            return
+        }
+        // 先把還按著的修飾鍵放開，再中斷
+        if !sticky.isEmpty {
+            dispatchKeys(sticky.releaseAll())
+            refreshStickyKeys()
+        }
+        controller?.stop()
+    }
+
+    @objc private func keyboardTapped() {
+        setPanel(open: !panelOpen, animated: true)
+    }
+
+    @objc private func sendTapped() {
+        sendTypedText()
+    }
+
+    @objc private func sasTapped() {
+        guard demo == nil else { return }
+        controller?.sendCtrlAltDel()
+    }
+
+    @objc private func settingsTapped() {
+        view.endEditing(true)
+        presentSettings(animated: true, expanded: false)
+    }
+
+    @objc private func demoTapped() {
+        view.endEditing(true)
+        enterDemo(.session, animated: true)
+    }
+
+    private func presentSettings(animated: Bool, expanded: Bool) {
+        guard presentedViewController == nil else { return }
+        let settings = SettingsViewController()
+        settings.modalPresentationStyle = .pageSheet
+        if let sheet = settings.sheetPresentationController {
+            let detents: [UISheetPresentationController.Detent] = expanded ? [.large()] : [.medium(), .large()]
+            sheet.detents = detents
+            sheet.prefersGrabberVisible = true
+        }
+        present(settings, animated: animated, completion: nil)
+    }
+
+    // MARK: 示範模式
+
+    /// 啟動參數 `-demo <state>`（自動化截圖用）
+    private func applyLaunchDemo() {
+        guard let state = DemoState.launchState else { return }
+        switch state {
+        case .connect:
+            break
+        case .error:
+            setError(DemoState.sampleError, isSample: true)
+        case .settings:
+            openSettingsOnAppear = true
+        case .connecting, .reconnecting, .unstable, .session, .keys:
+            enterDemo(state, animated: false)
+        }
+    }
+
+    /// 進到示範的工作階段頁。不連網路、不建立工作階段；controller 維持在沒有連線的狀態
+    private func enterDemo(_ state: DemoState, animated: Bool) {
+        guard state.showsSessionPage else { return }
+        guard let current = controller?.state, current == .idle || isFailed(current) else { return }
+        demo = state
+        hostText = DemoState.hostLabel
+        canvas.isDemo = true
+        sticky.forget()
+        refreshStickyKeys()
+        textField.text = ""
+        render(state.sessionState, animated: animated)
+        if state == .keys {
+            // 按鍵列和文字列打開、Ctrl 亮著；不叫出系統鍵盤
+            setPanel(open: true, animated: false)
+            _ = sticky.toggle(.control)
+            refreshStickyKeys()
+        }
+    }
+
+    private func exitDemo() {
+        guard demo != nil else { return }
+        demo = nil
+        hostText = ""
+        canvas.isDemo = false
+        canvas.resetRemoteCursor()
+        sticky.forget()
+        refreshStickyKeys()
+        textField.text = ""
+        render(controller?.state ?? .idle, animated: true)
+    }
+
+    private func isFailed(_ state: SessionController.State) -> Bool {
+        if case .failed = state {
+            return true
+        }
+        return false
+    }
+
+    // MARK: App 的狀態
+
+    @objc private func appDidEnterBackground() {
+        // 退到背景時不能讓修飾鍵在主機上一直按著
+        guard !sticky.isEmpty else { return }
+        dispatchKeys(sticky.releaseAll())
+        refreshStickyKeys()
+    }
+
+    @objc private func appDidBecomeActive() {
+        // 退到背景時動畫會被系統拿掉，回來要再加一次
+        if dotPulsing {
+            setDotPulsing(true)
+        }
+        if overlayVisible {
+            overlaySpinner.startAnimating()
+        }
+    }
+
+    @objc private func settingsChanged() {
+        updateIdleTimer()
     }
 
     // MARK: UITextFieldDelegate
@@ -198,7 +918,12 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     // MARK: SessionControllerDelegate
 
     func sessionController(_ controller: SessionController, didChange state: SessionController.State) {
-        render(state)
+        // 示範模式不會有真的工作階段；萬一有狀態進來，先離開示範再照實呈現
+        if demo != nil {
+            demo = nil
+            canvas.isDemo = false
+        }
+        render(state, animated: true)
     }
 
     func sessionController(_ controller: SessionController, didPost notice: String) {
@@ -206,57 +931,44 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     }
 
     func sessionController(_ controller: SessionController, needsTokenWith message: String) {
-        // 錯的權杖不留著，也不自動重試
+        // 錯的權杖不留著，也不自動重試。訊息已經跟著 failed 狀態顯示在卡片裡
         tokenField.text = ""
         tokenField.becomeFirstResponder()
     }
 
     func sessionControllerDidUpdateHost(_ controller: SessionController) {
-        sasButton.isHidden = !controller.isWindowsHost
+        sasButton.isHidden = demo != nil || !showingSession || !controller.isWindowsHost
     }
 
-    // MARK: 畫面
+    // MARK: 訊息
 
-    private func render(_ state: SessionController.State) {
-        let active: Bool
-        switch state {
-        case .idle:
-            statusLabel.text = "尚未連線"
-            active = false
-        case .connecting:
-            statusLabel.text = "連線中…"
-            active = true
-        case .connected:
-            statusLabel.text = "已連線"
-            active = true
-        case .unstable:
-            statusLabel.text = "連線不穩，等它恢復…"
-            active = true
-        case .reconnecting(let attempt):
-            statusLabel.text = "連線中斷，第 \(attempt) 次重新連線…"
-            active = true
-        case .failed(let message):
-            statusLabel.text = message
-            active = false
-        }
-        connectButton.setTitle(active ? "中斷連線" : "連線", for: .normal)
-        addressField.isHidden = active
-        tokenField.isHidden = active
-        inputRow.isHidden = !active
-        if !active {
-            textField.resignFirstResponder()
-            sasButton.isHidden = true
-        } else {
-            sasButton.isHidden = !(controller?.isWindowsHost ?? false)
-        }
-        // 看遠端畫面時不讓螢幕自己關掉
-        UIApplication.shared.isIdleTimerDisabled = active
+    /// 連線卡片裡的錯誤訊息。`isSample` 只有示範模式的範例會用，會多一行說明
+    private func setError(_ text: String?, isSample: Bool = false) {
+        let message: String = text ?? ""
+        errorLabel.text = message
+        errorLabel.isHidden = message.isEmpty
+        sampleCaptionLabel.isHidden = message.isEmpty || !isSample
     }
 
+    /// SessionController 發的提示：連線頁顯示在卡片裡，工作階段頁顯示在頂端列下面。幾秒後自己消失
     private func showNotice(_ text: String) {
         noticeClearWork?.cancel()
-        noticeLabel.text = text
-        noticeLabel.isHidden = false
+        connectNoticeLabel.text = text
+        connectNoticeLabel.isHidden = false
+        toastLabel.text = text
+        if showingSession {
+            toastVisible = true
+            toastLabel.isHidden = false
+            UIView.animate(
+                withDuration: Theme.Motion.overlay,
+                delay: 0,
+                options: [.curveEaseOut, .beginFromCurrentState],
+                animations: {
+                    self.toastLabel.alpha = 1
+                },
+                completion: nil
+            )
+        }
         let work = DispatchWorkItem { [weak self] in
             self?.clearNotice()
         }
@@ -267,7 +979,47 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     private func clearNotice() {
         noticeClearWork?.cancel()
         noticeClearWork = nil
-        noticeLabel.text = nil
-        noticeLabel.isHidden = true
+        clearConnectNotice()
+        hideToast(animated: true)
+    }
+
+    private func clearConnectNotice() {
+        connectNoticeLabel.text = nil
+        connectNoticeLabel.isHidden = true
+    }
+
+    private func hideToast(animated: Bool) {
+        guard toastVisible else { return }
+        toastVisible = false
+        let finish: () -> Void = { [weak self] in
+            guard let self = self, !self.toastVisible else { return }
+            self.toastLabel.isHidden = true
+        }
+        guard animated else {
+            toastLabel.alpha = 0
+            finish()
+            return
+        }
+        UIView.animate(
+            withDuration: Theme.Motion.overlay,
+            delay: 0,
+            options: [.curveEaseOut, .beginFromCurrentState],
+            animations: {
+                self.toastLabel.alpha = 0
+            },
+            completion: { _ in
+                finish()
+            }
+        )
+    }
+
+    // MARK: PerfProbeHost
+
+    func perfProbeScrollKeys(toEnd: Bool, duration: TimeInterval) {
+        keyRow.scrollForProbe(toEnd: toEnd, duration: duration)
+    }
+
+    func perfProbePulse() {
+        canvas.pulseForProbe()
     }
 }

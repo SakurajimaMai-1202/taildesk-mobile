@@ -424,11 +424,19 @@ enum TrackpadCursor {
 
     /// 手指移動 (dx, dy) 點之後的游標位置。`pictureSize` 是畫面在 View 裡佔的大小（點）；
     /// 還不知道畫面大小時傳整個 View 的大小。
-    static func advance(_ cursor: CGPoint, dx: CGFloat, dy: CGFloat, pictureSize: CGSize) -> CGPoint {
+    /// `speed` 是設定裡的指標速度倍率（慢 0.7、標準 1.0、快 1.4），不合理的值當成 1。
+    static func advance(
+        _ cursor: CGPoint,
+        dx: CGFloat,
+        dy: CGFloat,
+        pictureSize: CGSize,
+        speed: CGFloat = 1.0
+    ) -> CGPoint {
         guard pictureSize.width > 0, pictureSize.height > 0, dx.isFinite, dy.isFinite else {
             return cursor
         }
-        let g = gain(distance: hypot(dx, dy))
+        let factor: CGFloat = (speed.isFinite && speed > 0) ? speed : 1.0
+        let g = gain(distance: hypot(dx, dy)) * factor
         return CGPoint(
             x: min(1.0, max(0.0, cursor.x + (dx * g) / pictureSize.width)),
             y: min(1.0, max(0.0, cursor.y + (dy * g) / pictureSize.height))
@@ -441,5 +449,101 @@ enum TrackpadCursor {
             x: pictureRect.minX + cursor.x * pictureRect.width,
             y: pictureRect.minY + cursor.y * pictureRect.height
         )
+    }
+}
+
+/// 黏滯修飾鍵（Ctrl、Alt、Shift、Meta）：點一下就按住，下一個一般按鍵或送出文字之後自動放開；
+/// 再點一次也會放開。這裡只算「要送哪些按鍵事件」，不碰畫面也不碰網路。
+struct StickyModifiers: Equatable {
+    /// rawValue 就是送給主機的 W3C 按鍵代碼
+    enum Modifier: String, CaseIterable {
+        case control = "ControlLeft"
+        case alt = "AltLeft"
+        case shift = "ShiftLeft"
+        case meta = "MetaLeft"
+
+        var code: String { rawValue }
+
+        /// 對應核心的修飾鍵位元：Shift 1、Ctrl 2、Alt 4、Meta 8
+        var maskBit: UInt8 {
+            switch self {
+            case .shift:
+                return 1
+            case .control:
+                return 2
+            case .alt:
+                return 4
+            case .meta:
+                return 8
+            }
+        }
+    }
+
+    /// 一個要送出的按鍵事件。`mask` 是送這個事件之前要先設好的修飾鍵位元
+    struct KeyEvent: Equatable {
+        let code: String
+        let down: Bool
+        let mask: UInt8
+    }
+
+    /// 目前按住的修飾鍵，照按下的順序
+    private(set) var held: [Modifier] = []
+
+    var isEmpty: Bool { held.isEmpty }
+
+    var mask: UInt8 {
+        var bits: UInt8 = 0
+        for modifier in held {
+            bits |= modifier.maskBit
+        }
+        return bits
+    }
+
+    func isHeld(_ modifier: Modifier) -> Bool {
+        held.contains(modifier)
+    }
+
+    static func modifier(forCode code: String) -> Modifier? {
+        Modifier(rawValue: code)
+    }
+
+    /// 點修飾鍵：沒按住就按下去，已經按住就放開
+    mutating func toggle(_ modifier: Modifier) -> [KeyEvent] {
+        if let index = held.firstIndex(of: modifier) {
+            held.remove(at: index)
+            return [KeyEvent(code: modifier.code, down: false, mask: mask)]
+        }
+        held.append(modifier)
+        return [KeyEvent(code: modifier.code, down: true, mask: mask)]
+    }
+
+    /// 點一般按鍵：按下、放開，然後把按住的修飾鍵照相反順序放開。
+    /// 傳進來的如果是修飾鍵代碼，當成 `toggle`。
+    mutating func tap(code: String) -> [KeyEvent] {
+        if let modifier = StickyModifiers.modifier(forCode: code) {
+            return toggle(modifier)
+        }
+        guard !code.isEmpty else { return [] }
+        let current: UInt8 = mask
+        var events: [KeyEvent] = [
+            KeyEvent(code: code, down: true, mask: current),
+            KeyEvent(code: code, down: false, mask: current),
+        ]
+        events.append(contentsOf: releaseAll())
+        return events
+    }
+
+    /// 把按住的修飾鍵全部放開（後按的先放）。送出文字之後、中斷、退到背景時用
+    mutating func releaseAll() -> [KeyEvent] {
+        var events: [KeyEvent] = []
+        while let last = held.popLast() {
+            events.append(KeyEvent(code: last.code, down: false, mask: mask))
+        }
+        return events
+    }
+
+    /// 工作階段已經不在了（核心關閉時會自己放開所有按鍵）：只清掉本機的狀態，不產生事件
+    mutating func forget() {
+        held.removeAll()
     }
 }

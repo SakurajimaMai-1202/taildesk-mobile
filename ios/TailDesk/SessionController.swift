@@ -179,6 +179,22 @@ final class NativeSession {
         }
     }
 
+    /// 只送按下或只送放開（黏滯修飾鍵用）
+    func key(code: String, down: Bool) {
+        code.withCString { ptr in
+            withHandle { current in
+                tr_session_key(current, down, false, ptr)
+            }
+        }
+    }
+
+    /// 之後送出的按鍵、滑鼠事件要帶的修飾鍵位元（Shift 1、Ctrl 2、Alt 4、Meta 8）
+    func setModifiers(_ mods: UInt8) {
+        withHandle { current in
+            tr_session_set_modifiers(current, mods)
+        }
+    }
+
     func textInput(_ text: String) {
         text.withCString { ptr in
             withHandle { tr_session_text_input($0, ptr) }
@@ -408,6 +424,15 @@ final class SessionController: RemoteInputSink {
 
     func sendBackspace() {
         native?.keyTap(code: "Backspace")
+    }
+
+    /// 照順序送出一串按鍵事件（特殊按鍵列、黏滯修飾鍵）。沒有工作階段時什麼都不送。
+    func send(keyEvents: [StickyModifiers.KeyEvent]) {
+        guard let native = native else { return }
+        for event in keyEvents {
+            native.setModifiers(event.mask)
+            native.key(code: event.code, down: event.down)
+        }
     }
 
     /// 只有 Windows 主機有這個功能；其他平台不送
