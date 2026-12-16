@@ -1,4 +1,5 @@
 use std::env;
+use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tr_proto::control::InboundHostMessage;
@@ -7,8 +8,8 @@ use tr_proto::signaling::{
     VERIFIED_HOST_VERSION,
 };
 use tr_proto::video::ParsedAccessUnit;
-use tr_proto::wire::{MouseButton, pack_mouse_move};
-use tr_rtc::engine::{EngineCommand, PreparedRtcSession, SessionCallbacks};
+use tr_proto::wire::MouseButton;
+use tr_rtc::engine::{EngineCommand, PreparedRtcSession, SessionCallbacks, SessionEndReason};
 use tr_rtc::net_probe::{UdpBindPolicy, bind_session_udp, enumerate_local_interfaces};
 
 enum SmokeEvent {
@@ -17,6 +18,41 @@ enum SmokeEvent {
     Frame { bytes: usize },
     HostMsg(InboundHostMessage),
     Error(String),
+    ConnectionLost,
+}
+
+/// 結束碼。0 只代表「連上了而且至少收到一張關鍵幀」，不代表各模式要觀察的行為正確（那要看主機那邊）
+const EXIT_OK: u8 = 0;
+/// 引擎回報錯誤
+const EXIT_ENGINE_ERROR: u8 = 2;
+/// 整段時間內沒有收到任何關鍵幀
+const EXIT_NO_KEYFRAME: u8 = 3;
+/// 連線在觀察時間內中斷
+const EXIT_CONNECTION_LOST: u8 = 4;
+
+const MODE_TWO_MOVES: &str = "two-moves";
+/// 舊名稱。這個模式從來沒有送出亂序的封包，只是依序送兩個移動
+const MODE_TWO_MOVES_OLD_NAME: &str = "out-of-order-hover";
+
+/// 回傳（實際的模式名稱, 是不是用了舊名稱）
+fn resolve_mode(arg: &str) -> (&str, bool) {
+    if arg == MODE_TWO_MOVES_OLD_NAME {
+        (MODE_TWO_MOVES, true)
+    } else {
+        (arg, false)
+    }
+}
+
+fn exit_code(keyframes: usize, engine_error: bool, connection_lost: bool) -> u8 {
+    if engine_error {
+        EXIT_ENGINE_ERROR
+    } else if connection_lost {
+        EXIT_CONNECTION_LOST
+    } else if keyframes == 0 {
+        EXIT_NO_KEYFRAME
+    } else {
+        EXIT_OK
+    }
 }
 
 struct SmokeCallbacks {
@@ -46,18 +82,30 @@ impl SessionCallbacks for SmokeCallbacks {
     fn on_error(&mut self, reason: String) {
         let _ = self.tx.send(SmokeEvent::Error(reason));
     }
+    fn on_session_ended(&mut self, reason: SessionEndReason) {
+        // 引擎錯誤已經由 on_error 送過了
+        if reason == SessionEndReason::ConnectionLost {
+            let _ = self.tx.send(SmokeEvent::ConnectionLost);
+        }
+    }
 }
 
 /// 用法：
-/// cargo run -p desktop-smoke -- <url> [normal|hold-video-ready|out-of-order-hover|kill-held-input]
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// cargo run -p desktop-smoke -- <url> [normal|hold-video-ready|two-moves|kill-held-input]
+///
+/// 結束碼：0 至少收到一張關鍵幀；1 連線前的步驟失敗；2 引擎錯誤；3 沒有關鍵幀；4 連線中斷。
+/// `kill-held-input` 是故意硬結束的，固定回 0。
+fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: desktop-smoke <http(s)://host:port/?token=...> [normal|hold-video-ready|out-of-order-hover|kill-held-input]");
+        eprintln!("Usage: desktop-smoke <http(s)://host:port/?token=...> [normal|hold-video-ready|two-moves|kill-held-input]");
         std::process::exit(1);
     }
     let endpoint = NormalizedEndpoint::parse(&args[1])?;
-    let mode = args.get(2).map(String::as_str).unwrap_or("normal");
+    let (mode, old_name) = resolve_mode(args.get(2).map(String::as_str).unwrap_or("normal"));
+    if old_name {
+        eprintln!("[M0] Note: '{MODE_TWO_MOVES_OLD_NAME}' is a deprecated alias of '{MODE_TWO_MOVES}'; it sends two moves in order, nothing out of order");
+    }
 
     println!("[M0] Endpoint: {} | Origin: {} | Serve={}", endpoint.base_url, endpoint.origin_header, endpoint.is_tailscale_serve);
     for iface in enumerate_local_interfaces() {
@@ -168,6 +216,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let start = Instant::now();
     let mut keyframe_count = 0usize;
     let mut did_mode_action = false;
+    let mut engine_error = false;
+    let mut connection_lost = false;
 
     while start.elapsed() < Duration::from_secs(8) {
         if let Ok(ev) = ev_rx.recv_timeout(Duration::from_millis(200)) {
@@ -189,10 +239,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if !did_mode_action {
                         did_mode_action = true;
                         match mode {
-                            "out-of-order-hover" => {
-                                // 先走可靠送新座標 (0.8, 0.8)，再故意測舊座標是否被 Host 丟棄
-                                println!("[M0] Testing move sequence ordering -> cursor should stay at bottom-right (0.8, 0.8)");
-                                let _ = pack_mouse_move; // 驗證封包格式連通
+                            MODE_TWO_MOVES => {
+                                // 依序送兩個移動，游標應該停在後送的 (0.8, 0.8)。
+                                // 兩個都照順序送，所以這裡檢查不到主機會不會丟掉較舊的封包
+                                println!("[M0] Sending two moves in order -> cursor should end at bottom-right (0.8, 0.8); check on the host");
                                 handle.send_cmd(EngineCommand::PointerMove { x: 0.2, y: 0.2 });
                                 handle.send_cmd(EngineCommand::PointerMove { x: 0.8, y: 0.8 });
                             }
@@ -226,6 +276,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 SmokeEvent::HostMsg(m) => println!("[+{:?}] Host DC msg: {:?}", start.elapsed(), m),
                 SmokeEvent::Error(e) => {
                     eprintln!("[M0] Engine error: {e}");
+                    engine_error = true;
+                    break;
+                }
+                SmokeEvent::ConnectionLost => {
+                    eprintln!("[M0] Connection lost");
+                    connection_lost = true;
                     break;
                 }
             }
@@ -239,7 +295,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(c) = &raw_cookie {
         del_req = del_req.set("Cookie", c);
     }
-    let _ = del_req.call();
-    println!("[M0] Session cleanly deleted. Keyframes received: {}", keyframe_count);
-    Ok(())
+    let deleted = del_req.call().is_ok();
+    println!("[M0] Session DELETE {}. Keyframes received: {}", if deleted { "ok" } else { "failed" }, keyframe_count);
+    let code = exit_code(keyframe_count, engine_error, connection_lost);
+    match code {
+        EXIT_OK => {}
+        EXIT_ENGINE_ERROR => eprintln!("[M0] FAILED: engine error (exit {code})"),
+        EXIT_CONNECTION_LOST => eprintln!("[M0] FAILED: connection lost (exit {code})"),
+        _ => eprintln!("[M0] FAILED: no keyframe received (exit {code})"),
+    }
+    Ok(ExitCode::from(code))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn success_needs_at_least_one_keyframe_and_no_failure() {
+        assert_eq!(exit_code(1, false, false), EXIT_OK);
+        assert_eq!(exit_code(0, false, false), EXIT_NO_KEYFRAME);
+        assert_eq!(exit_code(5, true, false), EXIT_ENGINE_ERROR);
+        assert_eq!(exit_code(5, false, true), EXIT_CONNECTION_LOST);
+        // 引擎錯誤優先於其他原因
+        assert_eq!(exit_code(0, true, true), EXIT_ENGINE_ERROR);
+        for code in [EXIT_ENGINE_ERROR, EXIT_NO_KEYFRAME, EXIT_CONNECTION_LOST] {
+            assert_ne!(code, 0);
+        }
+    }
+
+    #[test]
+    fn the_old_mode_name_maps_to_the_new_one() {
+        assert_eq!(resolve_mode("out-of-order-hover"), ("two-moves", true));
+        assert_eq!(resolve_mode("two-moves"), ("two-moves", false));
+        assert_eq!(resolve_mode("normal"), ("normal", false));
+        assert_eq!(resolve_mode("kill-held-input"), ("kill-held-input", false));
+    }
 }
