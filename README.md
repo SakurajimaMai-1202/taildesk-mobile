@@ -7,26 +7,36 @@ The license is AGPL-3.0 (version 3 only, `AGPL-3.0-only`); the full text is in [
 
 ## Showcase
 
-![TailDesk: the remote Mac desktop as seen in the iPhone simulator in landscape and in portrait, next to the host's own screen](docs/showcase/hero.png)
+![TailDesk: the remote Mac desktop in the iPhone simulator in landscape, the remote Windows desktop in the Android emulator, and the Mac host's own screen](docs/showcase/hero.png)
 
 **Every phone screen below is a real screenshot from an emulator or simulator**, saved on a GitHub Actions machine by the emulator's or simulator's own screenshot command, with its content not retouched
-(the landscape one was saved in portrait orientation and has been rotated upright); the frames, background and captions in the pictures were laid out with `tools/showcase/make_gallery.py`.
+(landscape shots that were saved in portrait orientation have been rotated upright); the frames, background and captions in the pictures were laid out with `tools/showcase/make_gallery.py`.
 
 ### Connected to a real host
 
-![TailDesk in the iOS simulator connected to TailRemote v2.1.0: the remote desktop, text typed from the phone, the special-key row, and on the right the host's own screen](docs/showcase/real-session.png)
+![TailDesk in the iOS simulator connected to TailRemote v2.1.0 on macOS: the remote desktop, text typed from the phone, the host-side window that counts touch events, and on the right the host's own screen](docs/showcase/real-session.png)
 
-TailDesk in the iOS simulator connected to a TailRemote v2.1.0 host in Direct mode, with both running on the same GitHub Actions cloud Mac (commit `4298e48`, `.github/workflows/real-host.yml`).
-What the phone shows is that Mac's desktop; a line of text sent from the phone appears in the document open on the host, and the picture on the right was taken on the host at the same time.
-The document window and the wallpaper on the desktop were opened and set by the test script. This only verified Direct mode on a single machine:
-**Android has not connected to a real host yet** (the Android emulator could not boot on the cloud Windows machine; see "What was checked and what was not" below),
-and Tailscale Serve mode, a real network between two machines, and a physical phone have not been tried yet.
+**iOS.** TailDesk in the iOS simulator connected in Direct mode to a TailRemote v2.1.0 host, both running on the same GitHub Actions macOS machine (commit `53f491a`, `.github/workflows/real-host.yml`).
+The phone shows that Mac's desktop; text sent from the phone appears in the document open on the host, and the picture on the right was taken on the host itself.
+A UI test then injected touches into the app while a small monitor window on the host counted what arrived: a one-finger drag moved the host's pointer, a tap made a left click, a two-finger tap made a right click,
+a long press followed by a drag held the left button down, a two-finger pan scrolled, and the Esc key and text from the keyboard arrived.
+The document, the monitor window and the wallpaper on the desktop were opened and set by the test script.
+
+![TailDesk in the Android emulator connected to TailRemote v2.1.0 on Windows: the remote desktop, text typed from the phone in Notepad, the Start menu opened by a tap, and on the right the host's own screen](docs/showcase/real-session-android.png)
+
+**Android.** TailDesk in the Android emulator (API 34, on a GitHub Actions Linux machine) connected in Direct mode to a TailRemote v2.1.0 host on a second machine running Windows,
+through a WireGuard tunnel that the workflow sets up between the two (commit `f577960`).
+It connected in about five seconds. Text sent from the phone appeared in Notepad on the host, a swipe moved the host's pointer, a tap opened the Start menu, a long press followed by a drag moved a window,
+and the connection lasted through a rotation and to the end of the run (about five minutes).
+
+What this does not cover: the touches were injected by test tools, not made by a finger; the two-finger gestures on Android and the drag with the iPhone in landscape were not exercised;
+Tailscale Serve mode and a physical phone have not been tried (see "What was checked and what was not" below).
 
 ### Android
 
 ![Eight Android screens: the connect page, a connection-failure message, Connecting, Reconnecting, Unstable, the remote screen, the special-key row, Settings](docs/showcase/android-screens.png)
 
-Android 14 (API 34, x86_64) emulator, the debug APK of commit `4298e48`.
+Android 14 (API 34, x86_64) emulator, the debug APK of commit `97fff0b`.
 The ones marked "Demo screen" in the corner are the app's built-in demo mode: the test pattern is drawn locally by the app itself, nothing goes over the network, and no input is sent.
 The Connecting, Reconnecting and Unstable states are also switched on directly by demo mode to show the layout; they are not a real connection in progress.
 
@@ -34,13 +44,13 @@ The Connecting, Reconnecting and Unstable states are also switched on directly b
 
 ![Eight iOS screens: the connect page, a connection-failure message, Connecting, Reconnecting, Unstable, the remote screen, the special-key row, Settings](docs/showcase/ios-screens.png)
 
-iPhone simulator (Xcode 16.4), an unsigned build of commit `4298e48`. This set is demo mode as well; the screens from the connection to a real host are in the section above.
+iPhone simulator (Xcode 16.4), an unsigned build of commit `97fff0b`. This set is demo mode as well; the screens from the connection to a real host are in the section above.
 
 ### Landscape
 
-![The remote Mac desktop with the iPhone in landscape (captured while connected to a real host)](docs/showcase/landscape.png)
+![The remote Mac desktop with the iPhone in landscape and the remote Windows desktop with the Android phone in landscape (both captured while connected to a real host)](docs/showcase/landscape.png)
 
-The same connection as above; the phone was turned to landscape after connecting. For Android landscape, the emulator did not rotate in this round, so no picture is included.
+The same connections as above; each phone was turned to landscape after connecting.
 
 ### Slideshow
 
@@ -61,7 +71,7 @@ The numbers come from the GitHub Actions run for commit `0ca23d8`.
 
 ### Test output
 
-The verbatim output of `cargo test --workspace` on Linux x86_64 is in [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt) (91 tests passed; saved before the interface redesign, and the Rust part has not changed since).
+The verbatim output of `cargo test --workspace` on Linux x86_64 is in [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt) (95 tests passed, at commit `53f491a`).
 
 ## Contents
 
@@ -75,7 +85,7 @@ The verbatim output of `cargo test --workspace` on Linux x86_64 is in [docs/show
 | `android/` | Source of the Android app and its Gradle configuration files (`*.gradle.kts`; there is no Gradle wrapper). See [android/README.md](android/README.md) |
 | `ios/` | Source of the iOS app and the XcodeGen project description `project.yml` (there is no `.xcodeproj`; generate it with XcodeGen). See [ios/README.md](ios/README.md) |
 
-The apps for both platforms have been built on GitHub Actions (see "Cloud builds" below) and have not been run on a physical device. Only the iOS simulator and `desktop-smoke` have connected to a real host (see "What was checked and what was not" below).
+The apps for both platforms have been built on GitHub Actions (see "Cloud builds" below) and have not been run on a physical device. The Android emulator, the iOS simulator and `desktop-smoke` have each connected to a real host (see "What was checked and what was not" below).
 
 `tr-ffi` produces both a dynamic library and a static library (`crate-type = ["cdylib", "staticlib"]`): Android uses `libtr_ffi.so`;
 in the iOS output directory `libtr_ffi.dylib` and `libtr_ffi.a` sit side by side, so `ios/project.yml` links the `.a` by its full path instead of using `-ltr_ffi`.
@@ -120,7 +130,7 @@ Only the dependency graph was looked at; nothing was compiled. The build script 
 | Android | Linux | Builds `libtr_ffi.so` with the NDK (arm64-v8a, x86_64); Gradle runs the unit tests and assembles the debug APK | Every push |
 | Android emulator screenshots | Linux | Installs the APK in the emulator, captures each screen using the demo arguments, and roughly measures start-up time and frame time | Triggered manually, or when the commit message contains `[ci shot]` |
 | iOS | macOS | XcodeGen generates the project, runs the unit tests, builds the Rust static library, builds the app for the simulator (unsigned), captures each screen using the demo arguments, and roughly measures start-up time and frame time | Triggered manually, or when the commit message contains `[ci ios]` |
-| Connect to a real host (`real-host.yml`) | Windows, macOS | Downloads the TailRemote v2.1.0 host and runs it on the same machine, connects to it in Direct mode with `desktop-smoke` or the app in an emulator or simulator, and takes screenshots | Pushes on non-main branches that touch this workflow, `tools/realhost/` or `tools/desktop-smoke/`, and then depending on `[ci host]`, `[ci host-ios]`, `[ci host-android]` in the commit message; it can also be run manually |
+| Connect to a real host (`real-host.yml`) | Windows, Linux, macOS | Downloads the TailRemote v2.1.0 host and runs it on a Windows or macOS machine. `desktop-smoke` and the iOS simulator connect on that same machine; the Android emulator runs on a second, Linux machine (among the hosted machines, the Linux ones have the hardware acceleration the emulator needs) and reaches the Windows host through a WireGuard tunnel set up between the two. It connects in Direct mode, drives touch and keyboard input, and takes screenshots | Pushes on non-main branches that touch this workflow, `tools/realhost/` or `tools/desktop-smoke/`, and then depending on `[ci host]`, `[ci host-mac]`, `[ci host-ios]`, `[ci host-android]` in the commit message; it can also be run manually |
 
 Pushes that change only documentation (`*.md`, `docs/`, `tools/showcase/`, `LICENSE`) do not trigger it; neither does a commit message containing `[skip ci]`.
 macOS machines are billed at a higher multiplier than Linux, so the iOS job does not run every time.
@@ -150,21 +160,40 @@ Checked again after the interface redesign (GitHub Actions, 2026-12-16, commit `
 - Android: the 79 tests of `testDebugUnitTest` passed, and `assembleDebug` produced a debug APK.
 - iOS: the 33 tests of `TailDeskTests` passed, and `TailDesk` built and linked for the simulator (unsigned).
 - The emulator and the simulator: using the demo arguments, each of the eight screens (the connect page, a connection-failure message, Connecting, Reconnecting, Unstable, the remote screen, the special-key row, Settings) was opened once; the process was still alive every time, and there was no FATAL in Android's logcat.
-  This only confirms that the screens appear; **nobody actually operated gestures or keys on the screen** (while measuring frame time on Android, a few swipes were made by command).
+  This only confirms that the screens appear; gestures and keys were exercised later, against a real host (below).
+
+Checked again after the apps were translated (GitHub Actions, 2026-12-16, commit `97fff0b`, all four jobs passed):
+
+- Rust core, including `tools/l10n/check.py`, which checks the string catalogs of the eight languages on each platform (same keys and the same placeholders in every language).
+- Android: the unit tests passed and `assembleDebug` produced a debug APK with the eight languages.
+- iOS: `TailDeskTests` passed, and `TailDesk` built and linked for the simulator (unsigned).
+- The emulator and the simulator: the eight screens were captured again, now with the interface in English.
 
 Connected to a real host (GitHub Actions, 2026-12-16, `.github/workflows/real-host.yml`; the host is the TailRemote v2.1.0 executable from the upstream release page, checked after download against the officially published SHA-256):
 
 - `desktop-smoke` against the host on a Windows machine (commit `c41fe0f`): it connected in Direct mode and received the first H.264 keyframe (180145 bytes, as read from the log).
-- The iOS simulator against the host on the same macOS machine (two runs, commits `00b1b8a` and `4298e48`): `GET /api/status` without a token returned 401; the app went from "Connecting" to "Connected" in about half a second;
-  the host's desktop is visible in the screenshot; the 26 characters sent by the app appeared in the host's document (visible in the host's own screenshot); the host's status showed one direct session, 1024x768, 16 fps (second run).
+  A later run (commit `a4fd058`) also sent input: typed text, pointer moves, a click on the Start button, Escape, a drag and a right click each took effect on the host.
+- The iOS simulator against the host on the same macOS machine (commits `00b1b8a`, `4298e48` and `53f491a`): `GET /api/status` without a token returned 401; the app went from "Connecting" to "Connected" in about half a second;
+  the host's desktop is visible in the screenshot; the text sent by the app appeared in the host's document (visible in the host's own screenshot); the host's status showed one direct session, 1024x768, 16 fps (second run).
   So that the host could capture the screen and send input on a machine with nobody at it, the script edited that disposable machine's privacy database directly (Screen Recording, Accessibility); on your own Mac, grant these by hand as TailRemote's instructions describe.
+- iOS touch against that host (commit `53f491a`, the UI test `TouchOnRealHostTests`): the test injected touches into the app, and a monitor window that the test opened on the host recorded what arrived.
+  A one-finger drag by (30, 20) points moved the host's pointer by (+135, +90); a tap gave one left click; a two-finger tap gave one right click, both as the very first gesture and after a tap;
+  a long press followed by a drag kept the left button down for 18 moves; a two-finger pan gave 32 scroll events; the Esc key of the special-key row arrived (key code 53); 33 characters typed on the on-screen keyboard arrived.
+  The two-finger touches were synthesized through XCTest's event interface.
+- The Android emulator against the host on a second machine (commit `f577960`): the emulator (Android 14, API 34, x86_64) ran on a Linux machine with KVM and the host on a Windows machine, joined by a WireGuard tunnel between the two.
+  The app connected in 4.9 seconds and the host listed the session; text sent from the app appeared in the host's Notepad; a swipe moved the host's pointer; a tap with the pointer on the Start button opened the Start menu;
+  a long press followed by a drag moved the Notepad window; the app was still connected after a rotation and at the end of the run, about five minutes later; after disconnecting, the session was gone from the host's list.
+  The touches were injected with `adb`.
+  (Five earlier attempts ran the emulator on the Windows machine beside the host; the standard hosted Windows machines have no hardware acceleration for it, and it never booted.)
 
 Not checked:
 
-- **The Android app has not connected to a real host.** An attempt was made to run the host and the Android emulator together on a cloud Windows machine: that machine could not give the emulator hardware acceleration (WHPX could not create the virtual machine); after switching to software-only emulation the emulator's process started but did not last until the next step, restarting it made no difference, and it never once finished booting (five runs, the last one for commit `36d1345`). So on the Android side, decoding, touch and keyboard have not been tested against a real host.
-- Against a real host, only Direct mode with the host and the client on the same machine has been verified. Tailscale Serve (https) mode, a real network between two machines, latency and dropped frames have not been tried.
-- iOS against a real host: connecting, seeing the picture, sending a line of text, opening the special-key row and turning to landscape were triggered by the script through launch arguments; **nobody operated the screen with a finger**; whether moving the pointer by touch, taps, scrolling and special keys reach the host has not been verified.
-- It has not been run on a physical device. On the emulator and the simulator it was only confirmed that the app starts and that each screen appears; nobody has actually used it to see whether transitions, gesture feedback and haptic feedback are smooth.
+- **No finger has touched the screen.** Every touch above was injected by a test tool into an emulator or a simulator.
+- Android against a real host: two-finger scrolling and the two-finger right click were not exercised (`adb`'s input command cannot inject two fingers).
+- iOS against a real host: dragging with the phone in landscape was not measured (the host-side monitor had already stopped by then).
+- Tailscale Serve (https) mode has not been tried; it needs a real tailnet with HTTPS certificates turned on. Against a real host only Direct mode has been verified.
+- Latency and dropped frames have not been measured. The two-machine run goes through a tunnel between two cloud machines, not a home or mobile network.
+- It has not been run on a physical device. Nobody has actually used it to see whether transitions, gesture feedback and haptic feedback are smooth.
 - iOS: it has not been built for the device target (`aarch64-apple-ios`) and has not been signed. `-lresolv` in the link settings may be unnecessary (see `ios/README.md`).
 - Android: whether `libtr_ffi.so` meets the 16 KB page-size alignment requirement has not been checked; no release build or signing has been done.
 - Detecting a dropped connection and reconnecting: only the pure functions that make the decision were tested; it was not tested against a real network interruption.

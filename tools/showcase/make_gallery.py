@@ -12,8 +12,7 @@
 圖上的字是英文（文件以英文為主）；截圖裡 App 自己的字是什麼語言就是什麼語言，這裡不動。
 
 需要 Pillow 和一套拉丁字型：依序找 Inter（Debian／Ubuntu 的 fonts-inter）、Noto Sans、Liberation Sans、
-DejaVu Sans，都沒有就用 Noto Sans CJK 自己的拉丁字。有 Noto Sans CJK（fonts-noto-cjk）的話，
-說明裡引用的中文標籤「示範畫面」會用它畫；沒有就不印那幾個中文字。
+DejaVu Sans，都沒有就用 Noto Sans CJK 自己的拉丁字。
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ LATIN_FONTS = [
     # macOS
     ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
 ]
-# 中文字型，(一般體, 粗體)。只拿來畫說明裡引用的中文標籤；找不到拉丁字型時也拿它的拉丁字頂著
+# 中文字型，(一般體, 粗體)。找不到拉丁字型時拿它的拉丁字頂著
 CJK_FONTS = [
     ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
     ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc"),
@@ -75,9 +74,8 @@ STATES = [
 # 這幾個狀態的畫面是 App 的示範模式（畫面角落自己有「示範畫面」標籤），整張圖最下面交代一次
 DEMO_STATES = {"error", "connecting", "reconnecting", "unstable", "session", "keys"}
 
-# App 英文介面的標籤是「Demo screen」，繁中介面是「示範畫面」；截圖是哪個語言，讀的人都要對得上
+# 截圖是 App 的英文介面，角落的標籤是「Demo screen」；說明裡照這個字寫，讀的人才對得上
 DEMO_TAG_EN = "Demo screen"
-DEMO_TAG_ZH = "示範畫面"
 REAL_NOTE_IOS = (
     "The remote desktop is a live session: the iOS simulator is connected in Direct mode "
     "to a TailRemote v2.1.0 host (a GitHub Actions macOS runner)."
@@ -86,6 +84,40 @@ REAL_NOTE_ANDROID = (
     "The Android emulator is connected in Direct mode "
     "to a TailRemote v2.1.0 host (a GitHub Actions Windows runner)."
 )
+REAL_NOTE_BOTH = (
+    "Both remote desktops are live sessions with TailRemote v2.1.0 hosts on GitHub Actions runners, in Direct mode: "
+    "the iOS simulator with a macOS host, the Android emulator with a Windows host."
+)
+# 連上真主機的那一張圖，兩個平台各一份
+REAL_SETS = {
+    "ios": {
+        "out": "real-session.png",
+        "phones": [
+            ("real-ios-session.png", "Once connected", "The remote desktop, seen on the phone"),
+            ("real-ios-typed.png", "Typing from the phone", "The text appears in the host's document"),
+            ("real-ios-touch.png", "Touch reaches the host", "The test's monitor window counts moves, clicks and scrolls"),
+        ],
+        "hosts": [("real-host-mac.png", "The host's own screen", "Captured on the host after the text was typed")],
+        "title": "Connected to a real host · iOS",
+        "subtitle": "TailDesk in the iOS simulator, connected in Direct mode to TailRemote v2.1.0 on macOS",
+        "source": "The host is a GitHub Actions macOS runner; the document and the event monitor on its desktop were opened by the test.",
+    },
+    "android": {
+        "out": "real-session-android.png",
+        "phones": [
+            ("real-android-session.png", "Once connected", "The remote Windows desktop, seen on the phone"),
+            ("real-android-typed.png", "Typing from the phone", "The text appears in the host's Notepad"),
+            ("real-android-start.png", "A tap is a click", "Tapping with the cursor on Start opens the Start menu"),
+        ],
+        "hosts": [("real-host-win.png", "The host's own screen", "Captured on the host after the text was sent")],
+        "title": "Connected to a real host · Android",
+        "subtitle": "TailDesk in the Android emulator, connected in Direct mode to TailRemote v2.1.0 on Windows",
+        "source": (
+            "The host is a GitHub Actions Windows runner and the emulator runs on a second, Linux runner; "
+            "the test joins the two with its own WireGuard tunnel."
+        ),
+    },
+}
 # 「模擬器」在英文裡 Android 叫 emulator、iOS 叫 simulator
 VIRTUAL_DEVICE = {"android": "emulator", "ios": "simulator"}
 
@@ -119,8 +151,8 @@ def font(size: int, bold: bool = False, cjk: bool = False) -> ImageFont.FreeType
 
 
 def demo_note() -> str:
-    """示範模式的說明。中文標籤只有在畫得出來的時候才印，免得變成一排方框。"""
-    tag = f'"{DEMO_TAG_EN}"' + (f" ({DEMO_TAG_ZH})" if faces()[1] is not None else "")
+    """示範模式的說明。截圖是英文介面，標籤就照英文介面的字寫。"""
+    tag = f'"{DEMO_TAG_EN}"'
     return f"Screens tagged {tag} in the corner are the app's built-in demo mode, not connected to a host."
 
 
@@ -360,7 +392,9 @@ def make_hero(raw: Path, out: Path) -> None:
         x += pill(d, x, y, label, 26, color) + 16
 
     land = first(raw, "real-ios-landscape.png")
-    port = first(raw, "real-ios-typed.png", "real-ios-session.png")
+    # 直放的那支優先用 Android 連 Windows 主機的真畫面，兩個平台就都出現在同一張圖上
+    droid = first(raw, "real-android-typed.png", "real-android-session.png")
+    port = droid if droid is not None else first(raw, "real-ios-typed.png", "real-ios-session.png")
     host = first(raw, "real-host-mac.png")
     real = land is not None or port is not None
     if land is not None and land.width > land.height:
@@ -371,11 +405,12 @@ def make_hero(raw: Path, out: Path) -> None:
         # 說明夾在主機螢幕和右邊直放的手機（x=1960 起）中間
         beside = 1960 - 34 - (1040 + w + 26)
         y = paragraph(d, (1040 + w + 26, 790 + 120), "The host's own screen", 26, TEXT_2, beside)
-        note = "Text typed on the phone appears in this document"
+        note = "Text typed on the iPhone appears in this document"
         paragraph(d, (1040 + w + 26, y + 7), note, 22, TEXT_3, beside, balance=True)
     if port is not None:
         w, h = paste_device(canvas, port, 1960, 300, 860)
-        text(d, (1960 + w / 2, 300 + h + 18), "iPhone, portrait", 22, TEXT_3, anchor="ma")
+        label = "Android · remote Windows desktop" if droid is not None else "iPhone, portrait"
+        text(d, (1960 + w / 2, 300 + h + 18), label, 22, TEXT_3, anchor="ma")
     if not real:
         # 沒有真連線的圖就退回示範模式的畫面，而且照實寫
         shots = [
@@ -388,19 +423,25 @@ def make_hero(raw: Path, out: Path) -> None:
             w, h = paste_device(canvas, shot, sx, sy, sh)
             text(d, (sx + w / 2, sy + h + 22), label, 22, TEXT_3, anchor="ma")
     # 來源說明留在直放手機的左邊，不去碰它底下的字
-    footnote(d, left, height - 70, [REAL_NOTE_IOS if real else demo_note()], 1960 - 60 - left)
+    if not real:
+        source = [demo_note()]
+    elif droid is not None and land is not None:
+        source = [REAL_NOTE_BOTH]
+    elif droid is not None:
+        source = ["The remote desktop is a live session. " + REAL_NOTE_ANDROID]
+    else:
+        source = [REAL_NOTE_IOS]
+    footnote(d, left, height - 70, source, 1960 - 60 - left)
     finish(canvas, out / "hero.png")
 
 
-def make_real(raw: Path, out: Path) -> None:
-    """連上真主機的那幾張：手機畫面和同一時間主機自己的螢幕並排。"""
-    phones = [
-        (first(raw, "real-ios-session.png"), "Once connected", "The remote desktop, seen on the phone"),
-        (first(raw, "real-ios-typed.png"), "Typing from the phone", "The text appears in the host's document"),
-        (first(raw, "real-ios-keys.png"), "Special key row", "Ctrl, Alt, arrow keys and the like"),
-    ]
+def make_real(raw: Path, out: Path, platform: str) -> None:
+    """連上真主機的那幾張：手機畫面和主機自己的螢幕並排。一個平台一張圖。"""
+    spec = REAL_SETS[platform]
+    phones = [(first(raw, name), label, note) for name, label, note in spec["phones"]]
     phones = [item for item in phones if item[0] is not None]
-    host = first(raw, "real-host-mac.png")
+    hosts = [(first(raw, name), label, note) for name, label, note in spec["hosts"]]
+    host, host_label, host_note = next((item for item in hosts if item[0] is not None), (None, "", ""))
     if not phones:
         return
     cell_h, margin, gap, top = 820, 110, 70, 250
@@ -408,10 +449,7 @@ def make_real(raw: Path, out: Path) -> None:
     host_h = 600
     host_w = device_width(host, host_h) if host is not None else 0
     width = int(margin * 2 + sum(widths) + gap * (len(phones) - 1) + (host_w + gap + 30 if host is not None else 0))
-    source = [
-        "Real screenshots; only the frames and captions were added.",
-        "The host is a GitHub Actions macOS runner; the windows on its desktop were opened during the test.",
-    ]
+    source = ["Real screenshots; only the frames and captions were added.", spec["source"]]
     # 每支手機底下的字不超過自己那一格；標題一起縮，小字放不下就換行，圖跟著加高
     caption_w = min(widths) + gap - 30
     label_size = fit_size([label for _, label, _ in phones], 30, caption_w, True, 22)
@@ -419,8 +457,8 @@ def make_real(raw: Path, out: Path) -> None:
     height = int(top + cell_h + 230 + (note_rows - 1) * line_height(21) + footnote_extra(source, width - margin * 2))
     canvas = backdrop(width, height)
     d = ImageDraw.Draw(canvas)
-    text(d, (margin, 70), "Connected to a real host", 60, TEXT, bold=True)
-    subtitle = "TailDesk in the iOS simulator, connected in Direct mode to TailRemote v2.1.0"
+    text(d, (margin, 70), spec["title"], 60, TEXT, bold=True)
+    subtitle = spec["subtitle"]
     text(d, (margin, 160), subtitle, fit_size([subtitle], 26, width - margin * 2, min_size=18), TEXT_2)
     x = float(margin)
     for (shot, label, note), w in zip(phones, widths):
@@ -432,12 +470,10 @@ def make_real(raw: Path, out: Path) -> None:
         x += 30
         y = top + (cell_h - host_h) / 2
         fw, fh = paste_device(canvas, host, x, y, host_h, screen=True)
-        text(d, (x + fw / 2, y + fh + 20), "The host's own screen", 30, TEXT, bold=True, anchor="ma")
-        paragraph(
-            d, (x + fw / 2, y + fh + 64), "Captured on the host at the same moment", 21, TEXT_3, fw, anchor="ma", balance=True
-        )
+        text(d, (x + fw / 2, y + fh + 20), host_label, 30, TEXT, bold=True, anchor="ma")
+        paragraph(d, (x + fw / 2, y + fh + 64), host_note, 21, TEXT_3, fw, anchor="ma", balance=True)
     footnote(d, margin, height - 64, source, width - margin * 2)
-    finish(canvas, out / "real-session.png")
+    finish(canvas, out / spec["out"])
 
 
 def make_grid(raw: Path, out: Path, platform: str, title: str, source: str) -> None:
@@ -478,36 +514,39 @@ def make_grid(raw: Path, out: Path, platform: str, title: str, source: str) -> N
 
 
 def make_landscape(raw: Path, out: Path) -> None:
+    # (截圖, 說明, 是不是連上真主機, 哪一種模擬器)
     shots = [
-        (first(raw, "real-ios-landscape.png"), "iPhone · remote Mac desktop", True),
-        (load(raw, "android-land-session.png"), "Android · Remote screen", False),
-        (load(raw, "android-land-keys.png"), "Android · Special key row", False),
+        (first(raw, "real-ios-landscape.png"), "iPhone · remote Mac desktop", True, "simulator"),
+        (first(raw, "real-android-landscape.png"), "Android · remote Windows desktop", True, "emulator"),
+        (load(raw, "android-land-session.png"), "Android · Remote screen", False, "emulator"),
+        (load(raw, "android-land-keys.png"), "Android · Special key row", False, "emulator"),
     ]
     # 只收真的橫向（寬大於高）的截圖，模擬器沒轉成功的不拿來充數
     shots = [item for item in shots if item[0] is not None and item[0].width > item[0].height][:2]
     if not shots:
         return
     cell_h, margin, gap = 470, 110, 80
-    widths = [device_width(shot, cell_h) for shot, _, _ in shots]
+    widths = [device_width(shot, cell_h) for shot, _, _, _ in shots]
     width = int(margin * 2 + sum(widths) + gap * (len(shots) - 1))
-    has_real = any(real for _, _, real in shots)
-    has_demo = any(not real for _, _, real in shots)
-    # 真連線的那張是 iOS 模擬器（simulator），示範模式的是 Android 模擬器（emulator）
-    devices = " and ".join(name for name, present in (("simulator", has_real), ("emulator", has_demo)) if present)
-    note = [
-        f"Real screenshots from the {devices}.",
-        "The Mac desktop one was captured while connected to a real host." if has_real else "",
-        demo_note() if has_demo else "",
-    ]
+    real_count = sum(1 for _, _, real, _ in shots if real)
+    has_demo = any(not real for _, _, real, _ in shots)
+    devices = " and ".join(dict.fromkeys(device for _, _, _, device in shots))
+    if real_count == len(shots):
+        live = "Both were captured while connected to a real host." if real_count > 1 else "Captured while connected to a real host."
+    elif real_count:
+        live = "The Mac desktop one was captured while connected to a real host."
+    else:
+        live = ""
+    note = [f"Real screenshots from the {devices}.", live, demo_note() if has_demo else ""]
     height = 250 + cell_h + 170 + footnote_extra(note, width - margin * 2)
     canvas = backdrop(width, height)
     d = ImageDraw.Draw(canvas)
     text(d, (margin, 70), "Landscape", 60, TEXT, bold=True)
     subtitle = "Turn the phone sideways and the remote screen gets bigger"
     text(d, (margin, 160), subtitle, fit_size([subtitle], 26, width - margin * 2, min_size=18), TEXT_2)
-    label_size = fit_size([label for _, label, _ in shots], 30, min(widths) + gap - 30, True, 20)
+    label_size = fit_size([label for _, label, _, _ in shots], 30, min(widths) + gap - 30, True, 20)
     x = float(margin)
-    for (shot, label, _), w in zip(shots, widths):
+    for (shot, label, _, _), w in zip(shots, widths):
         fw, fh = paste_device(canvas, shot, x, 250, cell_h)
         text(d, (x + fw / 2, 250 + fh + 20), label, label_size, TEXT, bold=True, anchor="ma")
         x += w + gap
@@ -573,7 +612,8 @@ def main() -> int:
     latin, han = faces()
     print(f"fonts  latin: {Path(latin[0]).name if latin else '-'}  cjk: {Path(han[0]).name if han else '-'}")
     make_hero(raw, out)
-    make_real(raw, out)
+    make_real(raw, out, "ios")
+    make_real(raw, out, "android")
     make_grid(raw, out, "android", "Android", "Android 14 emulator (API 34, x86_64), captured on GitHub Actions")
     make_grid(raw, out, "ios", "iOS", "iPhone simulator, captured on a GitHub Actions macOS runner")
     make_landscape(raw, out)

@@ -5,12 +5,12 @@
 `taildesk-mobile` 的 iOS 這一層：UIKit 寫的 App（連線頁、工作階段頁、設定），Rust 核心（`crates/tr-ffi`）經由 C 介面
 `include/taildesk_ffi.h` 連結進來。
 
-**現況：在雲端的模擬器上建置、啟動過，也在模擬器裡對真的 TailRemote v2.1.0 主機用 Direct 模式連過線（同一台雲端 Mac，細節在最上層 README 的「檢查過和沒檢查過的」）；沒有簽章、沒有上過實機。**
+**現況：在雲端的模擬器上建置、啟動過，也在模擬器裡對真的 TailRemote v2.1.0 主機用 Direct 模式連過線，觸控和鍵盤輸入在主機那邊驗過（同一台雲端 Mac，細節在最上層 README 的「檢查過和沒檢查過的」）；沒有簽章、沒有上過實機。**
 GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪，Xcode 16.4、XcodeGen 2.49.0）上：
 `project.yml` 產生得出專案，`TailDeskTests` 的 27 個測試通過，`tr-ffi` 對 `aarch64-apple-ios-sim` 建出靜態函式庫，
 `TailDesk` 對模擬器建置並連結成功（`CODE_SIGNING_ALLOWED=NO`），App 在 iPhone 模擬器上啟動、15 秒後行程還在。
-沒有對實機的編譯目標（`aarch64-apple-ios`）建置過；手勢、解碼、鍵盤、重連都沒有實測。
-這兩輪之後加的深色介面、按鍵列、設定和示範模式，在提交 `0ca23d8` 那一輪建置過：`TailDeskTests` 的 33 個測試通過，App 用示範參數把八個畫面各開一次，行程都還在；截圖在 `docs/showcase/raw/ios-*.png`。只確認畫面出得來，沒有人在畫面上實際操作過。
+沒有對實機的編譯目標（`aarch64-apple-ios`）建置過。對真主機（提交 `53f491a`）由 UI 測試注入了單指拖曳、輕點、雙指輕點、長按拖曳、雙指平移、Esc 鍵和鍵盤打字，主機都收到了；沒有手指碰過螢幕，真的網路中斷之後的重連也沒有測過。
+這兩輪之後加的深色介面、按鍵列、設定和示範模式，在提交 `0ca23d8` 那一輪建置過：`TailDeskTests` 的 33 個測試通過，App 用示範參數把八個畫面各開一次，行程都還在；截圖在 `docs/showcase/raw/ios-*.png`。提交 `97fff0b` 那一輪用英文介面把八個畫面重新截過。
 
 ## 內容
 

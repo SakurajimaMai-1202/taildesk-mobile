@@ -5,12 +5,12 @@ English · [繁體中文](README.zh-TW.md)
 The iOS layer of `taildesk-mobile`: an app written with UIKit (connect page, session page, settings), with the Rust core (`crates/tr-ffi`) linked in through the C interface
 `include/taildesk_ffi.h`.
 
-**Status: built and started on a cloud simulator, and also connected from the simulator to a real TailRemote v2.1.0 host in Direct mode (on the same cloud Mac; details under "What was checked and what was not" in the top-level README); it has not been signed and has not been run on a physical device.**
+**Status: built and started on a cloud simulator, and also connected from the simulator to a real TailRemote v2.1.0 host in Direct mode, with touch and keyboard input verified on the host (on the same cloud Mac; details under "What was checked and what was not" in the top-level README); it has not been signed and has not been run on a physical device.**
 On a GitHub Actions macOS machine (`.github/workflows/ci.yml`, 2026-12-16, two runs, for commits `e113796` and `d4666a9`, Xcode 16.4, XcodeGen 2.49.0):
 `project.yml` generates a project, the 27 tests of `TailDeskTests` passed, `tr-ffi` built a static library for `aarch64-apple-ios-sim`,
 `TailDesk` built and linked for the simulator (`CODE_SIGNING_ALLOWED=NO`), and the app started on an iPhone simulator with its process still alive after 15 seconds.
-It has not been built for the device target (`aarch64-apple-ios`); gestures, decoding, the keyboard and reconnecting have not been tested in practice.
-The dark interface, key row, settings and demo mode added after those two runs were built in the run for commit `0ca23d8`: the 33 tests of `TailDeskTests` passed, and the app opened each of the eight screens once using the demo arguments with the process still alive each time; the screenshots are in `docs/showcase/raw/ios-*.png`. This only confirms that the screens appear; nobody actually operated the screen.
+It has not been built for the device target (`aarch64-apple-ios`). Against the real host (commit `53f491a`), a UI test injected a one-finger drag, a tap, a two-finger tap, a long-press drag, a two-finger pan, the Esc key and keyboard text, and each arrived on the host; no finger has touched the screen, and reconnecting after a real network interruption has not been tested.
+The dark interface, key row, settings and demo mode added after those two runs were built in the run for commit `0ca23d8`: the 33 tests of `TailDeskTests` passed, and the app opened each of the eight screens once using the demo arguments with the process still alive each time; the screenshots are in `docs/showcase/raw/ios-*.png`. The eight screens were captured again with the English interface at commit `97fff0b`.
 
 ## Contents
 

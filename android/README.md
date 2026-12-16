@@ -4,12 +4,13 @@ English · [繁體中文](README.zh-TW.md)
 
 An Android remote-desktop client for TailRemote hosts. Connecting, encoding and decoding, and the input protocol are all in Rust (`crates/tr-ffi`); this directory is the Kotlin layer around it: the UI, touch, HTTP signaling and the connection lifecycle.
 
-## Status: built in the cloud, never connected to a host
+## Status: built in the cloud, connected to a real host from the emulator
 
 - **Built on a GitHub Actions Linux machine** (`.github/workflows/ci.yml`, 2026-12-16, two runs, for commits `e113796` and `d4666a9`): `cargo ndk` built `libtr_ffi.so` for arm64-v8a and x86_64 with the NDK,
   Gradle 8.9 with Android Gradle Plugin 8.7.3 can read the configuration files here, the 68 tests of `testDebugUnitTest` passed, and `assembleDebug` produced a debug APK.
-- **It has never connected to any host and has never been run on a physical device.** An attempt was made to have the emulator connect to a real host on a cloud Windows machine; the emulator had no hardware acceleration, and with software-only emulation it did not finish booting either ("What was checked and what was not" in the top-level README). Touch gestures, decoding, Surface switching, the on-screen keyboard and reconnecting are all untested in practice.
-- **Started on a cloud emulator** (Android 14, API 34, x86_64): the debug APK installed, `MainActivity` cold-started successfully and stayed in the foreground, and there was no FATAL in logcat. After the interface redesign (commit `0ca23d8`), each of the eight screens was opened once using the demo arguments and the process was still alive each time, and the 79 tests of `testDebugUnitTest` passed; the screenshots are in `docs/showcase/raw/android-*.png`. This only confirms that the screens appear; nobody actually operated the screen.
+- **Connected from the emulator to a real TailRemote v2.1.0 host** (commit `f577960`, `.github/workflows/real-host.yml`): the emulator ran on a cloud Linux machine and the host on a second, Windows machine, joined by a WireGuard tunnel. The app connected in Direct mode in about five seconds, decoded and showed the host's desktop, sent text that appeared in the host's Notepad, and a swipe, a tap and a long-press drag injected with `adb` took effect on the host; the connection lasted through a rotation and about five minutes. Details under "What was checked and what was not" in the top-level README.
+- **It has never been run on a physical device, and no finger has touched it.** The two-finger gestures, Tailscale Serve mode and reconnecting after a real network interruption are untested in practice.
+- **Started on a cloud emulator** (Android 14, API 34, x86_64): the debug APK installed, `MainActivity` cold-started successfully and stayed in the foreground, and there was no FATAL in logcat. After the interface redesign (commit `0ca23d8`), each of the eight screens was opened once using the demo arguments and the process was still alive each time, and the 79 tests of `testDebugUnitTest` passed; the screenshots are in `docs/showcase/raw/android-*.png`. The eight screens were captured again with the English interface at commit `97fff0b`.
 - No release build or signing has been done.
 
 Checks done before the cloud builds (done outside the repository):

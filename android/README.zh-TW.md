@@ -4,12 +4,13 @@
 
 TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入協定都在 Rust（`crates/tr-ffi`）裡，這個目錄是外面那層 Kotlin：畫面、觸控、HTTP 信令和連線的生命週期。
 
-## 現況：在雲端建置過，沒有對主機連過線
+## 現況：在雲端建置過，模擬器對真主機連過線
 
 - **在 GitHub Actions 的 Linux 機器上建置過**（`.github/workflows/ci.yml`，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪）：`cargo ndk` 用 NDK 建出 arm64-v8a 和 x86_64 的 `libtr_ffi.so`，
   Gradle 8.9 加 Android Gradle Plugin 8.7.3 讀得懂這裡的設定檔，`testDebugUnitTest` 的 68 個測試通過，`assembleDebug` 組出 debug APK。
-- **沒有對任何主機連過線，也沒有在實體裝置上執行過。** 試過在雲端的 Windows 機器上讓模擬器連真主機，模擬器沒有硬體加速，改用純軟體模擬也沒有開機完成（最上層 README 的「檢查過和沒檢查過的」）。 觸控手勢、解碼、Surface 的切換、螢幕鍵盤、重連，全部沒有實測。
-- **在雲端的模擬器上啟動過**（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，logcat 裡沒有 FATAL。介面重做之後（提交 `0ca23d8`）用示範參數把八個畫面各開一次，行程都還在，`testDebugUnitTest` 的 79 個測試通過；截圖在 `docs/showcase/raw/android-*.png`。只確認畫面出得來，沒有人在畫面上實際操作過。
+- **模擬器對真的 TailRemote v2.1.0 主機連過線**（提交 `f577960`，`.github/workflows/real-host.yml`）：模擬器開在雲端的 Linux 機器上，主機在另一台 Windows 機器上，兩台之間用 WireGuard 通道接起來。App 用 Direct 模式大約五秒連上，解碼並顯示主機的桌面，送出的字出現在主機的記事本裡，用 `adb` 注入的滑動、輕點、長按拖曳在主機上都有作用；轉橫之後連線還在，撐了大約五分鐘。細節在最上層 README 的「檢查過和沒檢查過的」。
+- **沒有在實體裝置上執行過，也沒有手指碰過。** 雙指手勢、Tailscale Serve 模式、真的網路中斷之後的重連，都沒有實測。
+- **在雲端的模擬器上啟動過**（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，logcat 裡沒有 FATAL。介面重做之後（提交 `0ca23d8`）用示範參數把八個畫面各開一次，行程都還在，`testDebugUnitTest` 的 79 個測試通過；截圖在 `docs/showcase/raw/android-*.png`。提交 `97fff0b` 那一輪用英文介面把八個畫面重新截過。
 - release 版和簽章沒有做過。
 
 雲端建置之前做過的檢查（在版本庫外面做的）：

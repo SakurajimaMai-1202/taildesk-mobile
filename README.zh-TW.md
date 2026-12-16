@@ -7,26 +7,36 @@ TailRemote v2.1.0 主機的手機用戶端。核心用 Rust 寫，Android（Kotl
 
 ## 展示
 
-![TailDesk：iPhone 模擬器橫放和直放時看到的遠端 Mac 桌面，旁邊是主機自己的螢幕](docs/showcase/hero.png)
+![TailDesk：iPhone 模擬器橫放時看到的遠端 Mac 桌面、Android 模擬器裡看到的遠端 Windows 桌面，旁邊是 Mac 主機自己的螢幕](docs/showcase/hero.png)
 
 **下面每一張手機畫面都是模擬器上的真截圖**，在 GitHub Actions 的機器上由模擬器自己的截圖指令存下來，內容沒有修過
-（橫放那張存下來是直的，轉正了）；圖上的外框、底色和說明文字是用 `tools/showcase/make_gallery.py` 排上去的。
+（橫放的幾張存下來是直的，轉正了）；圖上的外框、底色和說明文字是用 `tools/showcase/make_gallery.py` 排上去的。
 
 ### 連上真的主機
 
-![iOS 模擬器裡的 TailDesk 連上 TailRemote v2.1.0：遠端桌面、從手機打的字、特殊鍵列，右邊是主機自己的螢幕](docs/showcase/real-session.png)
+![iOS 模擬器裡的 TailDesk 連上 macOS 上的 TailRemote v2.1.0：遠端桌面、從手機打的字、主機那邊計數觸控事件的視窗，右邊是主機自己的螢幕](docs/showcase/real-session.png)
 
-iOS 模擬器裡的 TailDesk 用 Direct 模式連上 TailRemote v2.1.0 主機，兩邊跑在同一台 GitHub Actions 的雲端 Mac 上（提交 `4298e48`，`.github/workflows/real-host.yml`）。
-手機上看到的是那台 Mac 的桌面；從手機送出的一行字出現在主機開著的文件裡，右邊那張是同一時間在主機上截的。
-桌面上的文件視窗和桌布是測試腳本開的、設的。這只驗了同一台機器上的 Direct 模式：
-**Android 還沒有連上真主機**（雲端的 Windows 機器上 Android 模擬器開不了機，見下面「檢查過和沒檢查過的」），
-Tailscale Serve 模式、兩台機器之間真正的網路、實體手機，都還沒有試過。
+**iOS。** iOS 模擬器裡的 TailDesk 用 Direct 模式連上 TailRemote v2.1.0 主機，兩邊跑在同一台 GitHub Actions 的 macOS 機器上（提交 `53f491a`，`.github/workflows/real-host.yml`）。
+手機上看到的是那台 Mac 的桌面；從手機送出的字出現在主機開著的文件裡，右邊那張是在主機上截的。
+接著由 UI 測試把觸控注入 App，主機上一個小小的監看視窗計數實際收到的事件：單指拖曳讓主機的游標移動，輕點是左鍵點一下，雙指輕點是右鍵點一下，
+長按後拖曳會一直按住左鍵，雙指平移會捲動，Esc 鍵和鍵盤打的字也都送到了。
+桌面上的文件、監看視窗和桌布是測試腳本開的、設的。
+
+![Android 模擬器裡的 TailDesk 連上 Windows 上的 TailRemote v2.1.0：遠端桌面、從手機打進記事本的字、輕點打開的開始功能表，右邊是主機自己的螢幕](docs/showcase/real-session-android.png)
+
+**Android。** Android 模擬器（API 34，開在 GitHub Actions 的 Linux 機器上）裡的 TailDesk 用 Direct 模式連上另一台 Windows 機器上的 TailRemote v2.1.0 主機，
+走的是 workflow 在兩台機器之間架起來的 WireGuard 通道（提交 `f577960`）。
+大約五秒連上。從手機送出的字出現在主機的記事本裡，滑動讓主機的游標移動，輕點打開了開始功能表，長按後拖曳移動了一個視窗，
+轉橫之後連線還在，一直撐到那一輪結束（大約五分鐘）。
+
+這些沒有涵蓋到的：觸控是測試工具注入的，不是手指按的；Android 的雙指手勢和 iPhone 橫放時的拖曳沒有測到；
+Tailscale Serve 模式和實體手機還沒有試過（見下面「檢查過和沒檢查過的」）。
 
 ### Android
 
 ![Android 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/android-screens.png)
 
-Android 14（API 34，x86_64）模擬器，提交 `4298e48` 的 debug APK。
+Android 14（API 34，x86_64）模擬器，提交 `97fff0b` 的 debug APK。
 角落標「示範畫面」的幾張是 App 內建的示範模式：測試圖樣是 App 自己在本機畫的，不經過網路、不送出任何輸入。
 連線中、重新連線中、連線不穩這幾個狀態，也是示範模式直接切出來給人看版面的，不是真的連線過程。
 
@@ -34,13 +44,13 @@ Android 14（API 34，x86_64）模擬器，提交 `4298e48` 的 debug APK。
 
 ![iOS 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/ios-screens.png)
 
-iPhone 模擬器（Xcode 16.4），提交 `4298e48` 的不簽章建置。這一組一樣是示範模式；連上真主機的畫面在上面那一節。
+iPhone 模擬器（Xcode 16.4），提交 `97fff0b` 的不簽章建置。這一組一樣是示範模式；連上真主機的畫面在上面那一節。
 
 ### 橫放
 
-![iPhone 橫放時的遠端 Mac 桌面（連上真主機截的）](docs/showcase/landscape.png)
+![iPhone 橫放時的遠端 Mac 桌面，和 Android 手機橫放時的遠端 Windows 桌面（都是連上真主機截的）](docs/showcase/landscape.png)
 
-和上面同一次連線，連上之後把手機轉橫。Android 的橫放這一輪模擬器沒有轉過去，所以沒有放。
+和上面是同樣的兩次連線，各自連上之後把手機轉橫。
 
 ### 輪播
 
@@ -61,7 +71,7 @@ iPhone 模擬器（Xcode 16.4），提交 `4298e48` 的不簽章建置。這一�
 
 ### 測試輸出
 
-`cargo test --workspace` 在 Linux x86_64 上的輸出原文在 [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt)（91 個測試通過，介面重做之前存的，Rust 的部分之後沒有改）。
+`cargo test --workspace` 在 Linux x86_64 上的輸出原文在 [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt)（95 個測試通過，提交 `53f491a`）。
 
 ## 內容
 
@@ -75,7 +85,7 @@ iPhone 模擬器（Xcode 16.4），提交 `4298e48` 的不簽章建置。這一�
 | `android/` | Android App 的原始碼和 Gradle 設定檔（`*.gradle.kts`；沒有 Gradle wrapper）。見 [android/README.zh-TW.md](android/README.zh-TW.md) |
 | `ios/` | iOS App 的原始碼和 XcodeGen 的專案描述 `project.yml`（沒有 `.xcodeproj`，要用 XcodeGen 產生）。見 [ios/README.zh-TW.md](ios/README.zh-TW.md) |
 
-兩個平台的 App 都在 GitHub Actions 上建置過（見下面「雲端建置」），沒有在實體裝置上跑過。對真主機連過線的只有 iOS 模擬器和 `desktop-smoke`（見下面「檢查過和沒檢查過的」）。
+兩個平台的 App 都在 GitHub Actions 上建置過（見下面「雲端建置」），沒有在實體裝置上跑過。Android 模擬器、iOS 模擬器和 `desktop-smoke` 都各自對真主機連過線（見下面「檢查過和沒檢查過的」）。
 
 `tr-ffi` 同時產生動態函式庫和靜態函式庫（`crate-type = ["cdylib", "staticlib"]`）：Android 用 `libtr_ffi.so`；
 iOS 的輸出目錄裡 `libtr_ffi.dylib` 和 `libtr_ffi.a` 會並排，所以 `ios/project.yml` 用完整路徑連結 `.a`，不用 `-ltr_ffi`。
@@ -120,7 +130,7 @@ tr-ffi → tr-rtc → str0m 0.26.0 → str0m-rust-crypto 0.7.0 → dimpl 0.9.0�
 | Android | Linux | 用 NDK 建 `libtr_ffi.so`（arm64-v8a、x86_64），Gradle 跑單元測試、組 debug APK | 每次推送 |
 | Android 模擬器截圖 | Linux | 把 APK 裝進模擬器，用示範參數截每個畫面，粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci shot]` |
 | iOS | macOS | XcodeGen 產生專案、跑單元測試、建 Rust 靜態函式庫、建模擬器用的 App（不簽章）、用示範參數截每個畫面、粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci ios]` |
-| 連真主機（`real-host.yml`） | Windows、macOS | 下載 TailRemote v2.1.0 主機在同一台機器上跑起來，用 `desktop-smoke` 或模擬器裡的 App 以 Direct 模式連上去、截圖 | 非 main 分支上動到這個 workflow、`tools/realhost/` 或 `tools/desktop-smoke/` 的推送，再看提交訊息裡的 `[ci host]`、`[ci host-ios]`、`[ci host-android]`；也可以手動執行 |
+| 連真主機（`real-host.yml`） | Windows、Linux、macOS | 下載 TailRemote v2.1.0 主機，在 Windows 或 macOS 機器上跑起來。`desktop-smoke` 和 iOS 模擬器在同一台機器上連；Android 模擬器開在第二台 Linux 機器上（GitHub 代管的機器裡，Linux 那種才有模擬器需要的硬體加速），經由兩台之間架起來的 WireGuard 通道連到 Windows 主機。用 Direct 模式連上去，操作觸控和鍵盤輸入，並截圖 | 非 main 分支上動到這個 workflow、`tools/realhost/` 或 `tools/desktop-smoke/` 的推送，再看提交訊息裡的 `[ci host]`、`[ci host-mac]`、`[ci host-ios]`、`[ci host-android]`；也可以手動執行 |
 
 只改文件（`*.md`、`docs/`、`tools/showcase/`、`LICENSE`）的推送不會觸發；提交訊息含 `[skip ci]` 也不會。
 macOS 的機器計費倍率比 Linux 高，所以 iOS 那一項不是每次都跑。
@@ -150,21 +160,40 @@ Android 那一項不把 Gradle wrapper 放進版本庫：它用機器上的 Grad
 - Android：`testDebugUnitTest` 的 79 個測試通過，`assembleDebug` 組出 debug APK。
 - iOS：`TailDeskTests` 的 33 個測試通過，`TailDesk` 對模擬器建置並連結成功（不簽章）。
 - 兩邊的模擬器：用示範參數把連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定八個畫面各開一次，每次行程都還在，Android 的 logcat 裡沒有 FATAL。
-  這只確認畫面出得來，**沒有人在畫面上實際操作過手勢和按鍵**（Android 量幀時間時用指令滑過幾下）。
+  這只確認畫面出得來；手勢和按鍵是後來對真主機操作的（見下面）。
+
+App 翻譯之後再檢查過（GitHub Actions，2026-12-16，提交 `97fff0b`，四項工作都通過）：
+
+- Rust 核心，包含 `tools/l10n/check.py`：它檢查每個平台上八種語言的字串檔（每種語言的鍵相同、佔位參數相同）。
+- Android：單元測試通過，`assembleDebug` 組出含八種語言的 debug APK。
+- iOS：`TailDeskTests` 通過，`TailDesk` 對模擬器建置並連結成功（不簽章）。
+- 兩邊的模擬器：八個畫面重新截過，這次介面是英文。
 
 對真主機連過線（GitHub Actions，2026-12-16，`.github/workflows/real-host.yml`；主機是上游發行頁的 TailRemote v2.1.0 執行檔，下載後對過官方公布的 SHA-256）：
 
 - `desktop-smoke` 對 Windows 機器上的主機（提交 `c41fe0f`）：Direct 模式連上，收到第一張 H.264 關鍵幀（180145 位元組，紀錄裡讀到的）。
-- iOS 模擬器對同一台 macOS 機器上的主機（提交 `00b1b8a` 和 `4298e48` 兩輪）：不帶權杖的 `GET /api/status` 回 401；App 約半秒內從「連線中」變成「已連線」；
-  截圖裡看得到主機的桌面；App 送出的 26 個字出現在主機的文件裡（主機自己的螢幕截圖裡看得到）；主機的狀態顯示一個 direct 工作階段、1024x768、16 fps（第二輪）。
+  後來的一輪（提交 `a4fd058`）也送了輸入：打字、移動游標、點開始按鈕、Escape、拖曳、右鍵，在主機上都有作用。
+- iOS 模擬器對同一台 macOS 機器上的主機（提交 `00b1b8a`、`4298e48` 和 `53f491a`）：不帶權杖的 `GET /api/status` 回 401；App 約半秒內從「連線中」變成「已連線」；
+  截圖裡看得到主機的桌面；App 送出的字出現在主機的文件裡（主機自己的螢幕截圖裡看得到）；主機的狀態顯示一個 direct 工作階段、1024x768、16 fps（第二輪）。
   為了讓主機在沒有人的機器上能擷取畫面和送出輸入，腳本直接改了那台一次性機器的隱私權資料庫（螢幕錄製、輔助使用），自己的 Mac 上要照 TailRemote 的說明手動授權。
+- iOS 觸控對那台主機（提交 `53f491a`，UI 測試 `TouchOnRealHostTests`）：測試把觸控注入 App，測試在主機上開的監看視窗記下實際收到的事件。
+  單指拖曳 (30, 20) 點，主機的游標移動了 (+135, +90)；輕點得到一次左鍵點擊；雙指輕點得到一次右鍵點擊，不管它是第一個手勢還是接在輕點之後；
+  長按後拖曳，左鍵在 18 次移動之間一直按著；雙指平移得到 32 個捲動事件；特殊鍵列的 Esc 鍵送到了（鍵碼 53）；螢幕鍵盤打的 33 個字都送到了。
+  雙指觸控是透過 XCTest 的事件介面合成的。
+- Android 模擬器對第二台機器上的主機（提交 `f577960`）：模擬器（Android 14，API 34，x86_64）開在有 KVM 的 Linux 機器上，主機在 Windows 機器上，兩台之間用 WireGuard 通道接起來。
+  App 在 4.9 秒內連上，主機那邊列得出這個工作階段；App 送出的字出現在主機的記事本裡；滑動讓主機的游標移動；游標停在開始按鈕上時輕點，打開了開始功能表；
+  長按後拖曳移動了記事本的視窗；轉橫之後和那一輪結束時（大約五分鐘後）App 都還連著；中斷之後，主機的清單裡就沒有這個工作階段了。
+  觸控是用 `adb` 注入的。
+  （更早的五輪把模擬器開在主機旁邊的那台 Windows 機器上；標準的代管 Windows 機器給不了模擬器硬體加速，一次都沒有開機完成。）
 
 沒檢查過：
 
-- **Android App 沒有對真的主機連過線。** 試過在雲端的 Windows 機器上同時跑主機和 Android 模擬器：那台機器給不了模擬器硬體加速（WHPX 建不起虛擬機）；改用純軟體模擬後模擬器的行程起得來，但撐不到下一個步驟，重開也一樣，一次都沒有開機完成（五輪，最後一輪是提交 `36d1345`）。所以 Android 這一邊的解碼、觸控、鍵盤對真主機都沒有實測。
-- 對真主機只驗過 Direct 模式、主機和用戶端在同一台機器上的情況。Tailscale Serve（https）模式、兩台機器之間真正的網路、延遲和掉幀，都沒有試過。
-- iOS 對真主機：連線、看到畫面、送一行字、開特殊鍵列、轉橫是腳本用啟動參數觸發的，**沒有人用手指在畫面上操作過**；觸控移動游標、點擊、捲動、特殊鍵有沒有送到主機，都沒有驗。
-- 沒有在實體裝置上跑過。模擬器上只確認了 App 開得起來、各個畫面出得來；轉場、手勢回饋、觸覺回饋順不順，沒有人實際用過。
+- **沒有手指碰過螢幕。** 上面每一次觸控都是測試工具注入模擬器的。
+- Android 對真主機：雙指捲動和雙指右鍵沒有測到（`adb` 的輸入指令注入不了兩根手指）。
+- iOS 對真主機：手機橫放時的拖曳沒有量到（那時主機那邊的監看已經停了）。
+- Tailscale Serve（https）模式沒有試過；它需要一個開了 HTTPS 憑證的真 tailnet。對真主機只驗過 Direct 模式。
+- 延遲和掉幀沒有量過。兩台機器那一輪走的是兩台雲端機器之間的通道，不是家裡或行動網路。
+- 沒有在實體裝置上跑過。轉場、手勢回饋、觸覺回饋順不順，沒有人實際用過。
 - iOS：沒有對實機的編譯目標（`aarch64-apple-ios`）建置過，沒有簽章過。連結設定裡的 `-lresolv` 可能是多的（見 `ios/README.zh-TW.md`）。
 - Android：`libtr_ffi.so` 是否符合 16 KB 分頁的對齊要求沒有檢查過；release 版和簽章沒有做過。
 - 連線中斷的偵測和重連：只測了判斷用的純函式，沒有對真的網路中斷測過。
