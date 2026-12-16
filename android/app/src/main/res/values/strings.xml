@@ -3,94 +3,94 @@
     <string name="app_name" translatable="false">TailDesk</string>
 
     <!-- 連線畫面 -->
-    <string name="connect_subtitle">連到 TailRemote 主機</string>
-    <string name="host_label">主機位址</string>
-    <string name="host_hint">https://… 或 http://區網位址:埠號</string>
-    <string name="token_label">權杖</string>
-    <string name="token_hint">沒有就留空</string>
-    <string name="token_helper">Direct 模式才需要，只留在這個畫面，不會存到手機</string>
-    <string name="connect">連線</string>
-    <string name="settings">設定</string>
-    <string name="demo_mode">示範模式</string>
-    <string name="footer">版本 %1$s · AGPL-3.0-only</string>
+    <string name="connect_subtitle">Connect to a TailRemote host</string>
+    <string name="host_label">Host address</string>
+    <string name="host_hint">https://… or http://LAN address:port</string>
+    <string name="token_label">Token</string>
+    <string name="token_hint">Leave empty if you have none</string>
+    <string name="token_helper">Only needed in Direct mode. It stays on this screen and is never saved to your phone.</string>
+    <string name="connect">Connect</string>
+    <string name="settings">Settings</string>
+    <string name="demo_mode">Demo mode</string>
+    <string name="footer">Version %1$s · AGPL-3.0-only</string>
 
     <!-- 連線中的畫面 -->
-    <string name="disconnect">中斷</string>
-    <string name="keyboard">鍵盤</string>
-    <string name="sas">Ctrl+Alt+Del</string>
-    <string name="text_hint">要送到主機的文字</string>
-    <string name="send">送出</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="keyboard">Keyboard</string>
+    <string name="sas" translatable="false">Ctrl+Alt+Del</string>
+    <string name="text_hint">Text to send to the host</string>
+    <string name="send">Send</string>
     <string name="key_enter">Enter</string>
-    <string name="key_backspace">退格</string>
-    <string name="key_sticky_on">%1$s，按住中</string>
-    <string name="remote_screen_description">遠端畫面。單指移動游標，輕點是左鍵，雙指輕點是右鍵，雙指移動是捲動。</string>
+    <string name="key_backspace">Backspace</string>
+    <string name="key_sticky_on">%1$s, held</string>
+    <string name="remote_screen_description">Remote screen. Drag with one finger to move the pointer, tap to left-click, tap with two fingers to right-click, drag with two fingers to scroll.</string>
 
     <!-- 網址檢查 -->
-    <string name="problem_empty">請輸入主機位址</string>
-    <string name="problem_malformed">位址格式不對</string>
-    <string name="problem_scheme">只支援 http 和 https</string>
-    <string name="problem_cleartext">http 只能連到區網或 Tailscale 的 IPv4 位址，主機名稱請用 https</string>
+    <string name="problem_empty">Enter a host address</string>
+    <string name="problem_malformed">That address isn\'t valid</string>
+    <string name="problem_scheme">Only http and https are supported</string>
+    <string name="problem_cleartext">http works only with a LAN or Tailscale IPv4 address. Use https for host names.</string>
 
     <!-- 狀態 -->
-    <string name="status_connecting">連線中…</string>
-    <string name="status_connected">已連線</string>
-    <string name="status_unstable">連線不穩，等待恢復…</string>
-    <string name="status_reconnecting">連線中斷，%1$s 秒後重新連線（第 %2$d 次）</string>
-    <string name="status_disconnected">已中斷連線</string>
+    <string name="status_connecting">Connecting…</string>
+    <string name="status_connected">Connected</string>
+    <string name="status_unstable">Connection unstable, waiting for it to recover…</string>
+    <string name="status_reconnecting">Connection lost. Reconnecting in %1$s s (attempt %2$d)</string>
+    <string name="status_disconnected">Disconnected</string>
 
     <!-- 上方狀態標示和中間的卡片 -->
-    <string name="chip_connecting">連線中</string>
-    <string name="chip_connected">已連線</string>
-    <string name="chip_unstable">連線不穩</string>
-    <string name="chip_reconnecting">重新連線中</string>
-    <string name="overlay_connecting">連線中</string>
-    <string name="overlay_reconnecting">重新連線中</string>
-    <string name="overlay_retry">第 %1$d 次，%2$s 秒後再試</string>
+    <string name="chip_connecting">Connecting</string>
+    <string name="chip_connected">Connected</string>
+    <string name="chip_unstable">Unstable</string>
+    <string name="chip_reconnecting">Reconnecting</string>
+    <string name="overlay_connecting">Connecting</string>
+    <string name="overlay_reconnecting">Reconnecting</string>
+    <string name="overlay_retry">Attempt %1$d, retrying in %2$s s</string>
 
     <!-- 結束的原因 -->
-    <string name="end_need_token">權杖不對或已經失效，請重新輸入</string>
-    <string name="end_too_many_attempts">嘗試次數太多，請過一分鐘再試</string>
-    <string name="end_host_refused">主機拒絕了請求（HTTP %1$d）</string>
-    <string name="end_unreachable">連不到主機，請確認位址和網路。https 的主機要先開啟 Tailscale</string>
-    <string name="end_bad_response">主機的回應讀不懂</string>
-    <string name="end_host_not_ready">主機還沒有開啟螢幕錄製或輔助使用的權限</string>
-    <string name="end_no_display">主機沒有可以用的螢幕</string>
-    <string name="end_no_local_address">找不到可以用的本機網路位址。https 的主機要先連上 Tailscale</string>
-    <string name="end_start_failed">無法建立連線（代碼 %1$d）</string>
-    <string name="end_decoder_failed">這台裝置無法解碼影像（%1$s）</string>
-    <string name="end_engine_failed">連線發生錯誤（%1$s）</string>
-    <string name="end_gave_up">重新連線一直沒有成功，已經停止嘗試</string>
-    <string name="end_closed">連線已經關閉</string>
-    <string name="end_unexpected">發生沒有預期到的錯誤（%1$s）</string>
+    <string name="end_need_token">The token is wrong or has expired. Enter it again.</string>
+    <string name="end_too_many_attempts">Too many attempts. Try again in a minute.</string>
+    <string name="end_host_refused">The host refused the request (HTTP %1$d)</string>
+    <string name="end_unreachable">Can\'t reach the host. Check the address and your network. For an https host, turn on Tailscale first.</string>
+    <string name="end_bad_response">Couldn\'t read the host\'s response</string>
+    <string name="end_host_not_ready">The host hasn\'t been given Screen Recording or Accessibility permission yet</string>
+    <string name="end_no_display">The host has no display to show</string>
+    <string name="end_no_local_address">No usable local network address found. For an https host, connect to Tailscale first.</string>
+    <string name="end_start_failed">Couldn\'t start the connection (code %1$d)</string>
+    <string name="end_decoder_failed">This device can\'t decode the video (%1$s)</string>
+    <string name="end_engine_failed">Connection error (%1$s)</string>
+    <string name="end_gave_up">Reconnecting kept failing, so it stopped trying</string>
+    <string name="end_closed">The connection was closed</string>
+    <string name="end_unexpected">Unexpected error (%1$s)</string>
 
     <!-- 提示 -->
-    <string name="notice_text_not_typed">有 %1$d 個字元無法在 Linux 主機上輸入</string>
-    <string name="notice_fallback_h264">HEVC 解碼失敗，改用 H.264 重新連線</string>
-    <string name="notice_sas_failed">主機沒有送出 Ctrl+Alt+Del</string>
-    <string name="notice_not_sent">現在沒有連線，沒有送出</string>
-    <string name="notice_unverified_host">主機版本 %1$s 沒有核對過，可能有不相容的地方</string>
+    <string name="notice_text_not_typed">Characters that couldn\'t be typed on the Linux host: %1$d</string>
+    <string name="notice_fallback_h264">HEVC decoding failed. Reconnecting with H.264.</string>
+    <string name="notice_sas_failed">The host didn\'t send Ctrl+Alt+Del</string>
+    <string name="notice_not_sent">Not connected, so nothing was sent</string>
+    <string name="notice_unverified_host">Host version %1$s hasn\'t been verified and may not be fully compatible</string>
 
     <!-- 設定 -->
-    <string name="back">返回</string>
-    <string name="settings_pointer_speed">指標速度</string>
-    <string name="speed_slow">慢</string>
-    <string name="speed_normal">標準</string>
-    <string name="speed_fast">快</string>
-    <string name="settings_scroll_direction">捲動方向</string>
-    <string name="scroll_natural">自然</string>
-    <string name="scroll_reverse">反向</string>
-    <string name="settings_haptics">觸覺回饋</string>
-    <string name="settings_keep_screen_on">連線時螢幕保持開啟</string>
-    <string name="option_on">開</string>
-    <string name="option_off">關</string>
-    <string name="settings_about">關於</string>
-    <string name="about_version">版本</string>
-    <string name="about_licence">授權</string>
+    <string name="back">Back</string>
+    <string name="settings_pointer_speed">Pointer speed</string>
+    <string name="speed_slow">Slow</string>
+    <string name="speed_normal">Normal</string>
+    <string name="speed_fast">Fast</string>
+    <string name="settings_scroll_direction">Scroll direction</string>
+    <string name="scroll_natural">Natural</string>
+    <string name="scroll_reverse">Reversed</string>
+    <string name="settings_haptics">Haptic feedback</string>
+    <string name="settings_keep_screen_on">Keep screen on while connected</string>
+    <string name="option_on">On</string>
+    <string name="option_off">Off</string>
+    <string name="settings_about">About</string>
+    <string name="about_version">Version</string>
+    <string name="about_licence">License</string>
     <string name="licence_name" translatable="false">AGPL-3.0-only</string>
 
     <!-- 示範模式：不連網路，畫面是本機畫的 -->
-    <string name="demo_exit">離開示範</string>
-    <string name="demo_pattern_text">示範畫面</string>
-    <string name="demo_sample_caption">示範模式：範例訊息</string>
-    <string name="demo_host">示範主機（沒有連線）</string>
+    <string name="demo_exit">Exit demo</string>
+    <string name="demo_pattern_text">Demo screen</string>
+    <string name="demo_sample_caption">Demo mode: sample message</string>
+    <string name="demo_host">Demo host (not connected)</string>
 </resources>

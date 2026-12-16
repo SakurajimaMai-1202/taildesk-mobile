@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 連線畫面 -->
+    <string name="connect_subtitle">Connexion à un hôte TailRemote</string>
+    <string name="host_label">Adresse de l\'hôte</string>
+    <string name="host_hint">https://… ou http://adresse LAN:port</string>
+    <string name="token_label">Jeton</string>
+    <string name="token_hint">Laisser vide si vous n\'en avez pas</string>
+    <string name="token_helper">Nécessaire uniquement en mode Direct. Il reste sur cet écran et n\'est jamais enregistré sur le téléphone.</string>
+    <string name="connect">Se connecter</string>
+    <string name="settings">Réglages</string>
+    <string name="demo_mode">Mode démo</string>
+    <string name="footer">Version %1$s · AGPL-3.0-only</string>
+
+    <!-- 連線中的畫面 -->
+    <string name="disconnect">Déconnecter</string>
+    <string name="keyboard">Clavier</string>
+    <string name="text_hint">Texte à envoyer à l\'hôte</string>
+    <string name="send">Envoyer</string>
+    <string name="key_enter">Entrée</string>
+    <string name="key_backspace">Retour arrière</string>
+    <string name="key_sticky_on">%1$s, maintenue</string>
+    <string name="remote_screen_description">Écran distant. Faites glisser un doigt pour déplacer le pointeur, touchez pour un clic gauche, touchez avec deux doigts pour un clic droit, faites glisser deux doigts pour faire défiler.</string>
+
+    <!-- 網址檢查 -->
+    <string name="problem_empty">Saisissez l\'adresse de l\'hôte</string>
+    <string name="problem_malformed">L\'adresse n\'est pas valide</string>
+    <string name="problem_scheme">Seuls http et https sont pris en charge</string>
+    <string name="problem_cleartext">http ne fonctionne qu\'avec une adresse IPv4 du réseau local ou de Tailscale. Utilisez https pour les noms d\'hôte.</string>
+
+    <!-- 狀態 -->
+    <string name="status_connecting">Connexion…</string>
+    <string name="status_connected">Connecté</string>
+    <string name="status_unstable">Connexion instable, en attente de rétablissement…</string>
+    <string name="status_reconnecting">Connexion perdue. Reconnexion dans %1$s s (tentative %2$d)</string>
+    <string name="status_disconnected">Déconnecté</string>
+
+    <!-- 上方狀態標示和中間的卡片 -->
+    <string name="chip_connecting">Connexion</string>
+    <string name="chip_connected">Connecté</string>
+    <string name="chip_unstable">Instable</string>
+    <string name="chip_reconnecting">Reconnexion</string>
+    <string name="overlay_connecting">Connexion</string>
+    <string name="overlay_reconnecting">Reconnexion</string>
+    <string name="overlay_retry">Tentative %1$d, nouvel essai dans %2$s s</string>
+
+    <!-- 結束的原因 -->
+    <string name="end_need_token">Le jeton est incorrect ou a expiré. Saisissez-le à nouveau.</string>
+    <string name="end_too_many_attempts">Trop de tentatives. Réessayez dans une minute.</string>
+    <string name="end_host_refused">L\'hôte a refusé la requête (HTTP %1$d)</string>
+    <string name="end_unreachable">Impossible de joindre l\'hôte. Vérifiez l\'adresse et le réseau. Pour un hôte https, activez d\'abord Tailscale.</string>
+    <string name="end_bad_response">Impossible de lire la réponse de l\'hôte</string>
+    <string name="end_host_not_ready">L\'hôte n\'a pas encore l\'autorisation d\'enregistrement de l\'écran ou d\'accessibilité</string>
+    <string name="end_no_display">L\'hôte n\'a aucun écran disponible</string>
+    <string name="end_no_local_address">Aucune adresse réseau locale utilisable. Pour un hôte https, connectez-vous d\'abord à Tailscale.</string>
+    <string name="end_start_failed">Impossible d\'établir la connexion (code %1$d)</string>
+    <string name="end_decoder_failed">Cet appareil ne peut pas décoder la vidéo (%1$s)</string>
+    <string name="end_engine_failed">Erreur de connexion (%1$s)</string>
+    <string name="end_gave_up">La reconnexion a échoué à plusieurs reprises, les tentatives ont cessé</string>
+    <string name="end_closed">La connexion a été fermée</string>
+    <string name="end_unexpected">Erreur inattendue (%1$s)</string>
+
+    <!-- 提示 -->
+    <string name="notice_text_not_typed">Caractères non saisis sur l\'hôte Linux : %1$d</string>
+    <string name="notice_fallback_h264">Échec du décodage HEVC. Reconnexion en H.264.</string>
+    <string name="notice_sas_failed">L\'hôte n\'a pas envoyé Ctrl+Alt+Del</string>
+    <string name="notice_not_sent">Non connecté, rien n\'a été envoyé</string>
+    <string name="notice_unverified_host">La version %1$s de l\'hôte n\'a pas été vérifiée et peut ne pas être entièrement compatible</string>
+
+    <!-- 設定 -->
+    <string name="back">Retour</string>
+    <string name="settings_pointer_speed">Vitesse du pointeur</string>
+    <string name="speed_slow">Lente</string>
+    <string name="speed_normal">Normale</string>
+    <string name="speed_fast">Rapide</string>
+    <string name="settings_scroll_direction">Sens du défilement</string>
+    <string name="scroll_natural">Naturel</string>
+    <string name="scroll_reverse">Inversé</string>
+    <string name="settings_haptics">Retour haptique</string>
+    <string name="settings_keep_screen_on">Garder l\'écran allumé pendant la connexion</string>
+    <string name="option_on">Oui</string>
+    <string name="option_off">Non</string>
+    <string name="settings_about">À propos</string>
+    <string name="about_version">Version</string>
+    <string name="about_licence">Licence</string>
+
+    <!-- 示範模式：不連網路，畫面是本機畫的 -->
+    <string name="demo_exit">Quitter la démo</string>
+    <string name="demo_pattern_text">Écran de démo</string>
+    <string name="demo_sample_caption">Mode démo : message d\'exemple</string>
+    <string name="demo_host">Hôte de démo (non connecté)</string>
+</resources>

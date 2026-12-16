@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    App 支援的語言。Android 13 以上的系統設定會照這份清單顯示「App 語言」，
+    比較舊的系統不看這個檔，直接跟著系統語言走。
+    en 是 res/values/ 的預設語言，一定要列在裡面。
+    zh-Hant 對到 values-zh-rTW，zh-Hans 對到 values-zh-rCN。
+    增減語言時，這裡、res/values-*/ 和 tools/l10n/check.py 的檢查要一起看。
+-->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="zh-Hant" />
+    <locale android:name="zh-Hans" />
+    <locale android:name="ja" />
+    <locale android:name="ko" />
+    <locale android:name="de" />
+    <locale android:name="es" />
+    <locale android:name="fr" />
+</locale-config>

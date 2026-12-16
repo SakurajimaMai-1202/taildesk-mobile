@@ -51,6 +51,9 @@ jobs:
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - name: 版本
         run: rustc --version && cargo --version
+      # 只用 Python 標準函式庫，幾秒就跑完，所以放在建置前面：Android 和 iOS 各語言的鍵、參數和跳脫字元要對得上
+      - name: 多語系字串檢查
+        run: python3 tools/l10n/check.py
       - name: 建置
         run: cargo build --workspace --all-targets
       - name: 測試
