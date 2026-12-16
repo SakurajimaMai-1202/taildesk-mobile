@@ -108,6 +108,34 @@ fn null_handles_are_ignored_by_every_function() {
 }
 
 #[test]
+fn prepare_gives_both_the_handle_and_the_offer_or_neither() {
+    // 沒有地方放 offer：還沒綁 socket 就回空指標
+    assert!(unsafe { tr_session_prepare(false, false, ptr::null(), 0, ptr::null_mut()) }.is_null());
+
+    let loopback = || {
+        let socket = mio::net::UdpSocket::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let addr = socket.local_addr().unwrap();
+        PreparedRtcSession::create(socket, &[addr], None, false).unwrap()
+    };
+
+    let prepared = loopback();
+    let expected = prepared.offer_sdp.clone();
+    let mut offer: *mut c_char = ptr::null_mut();
+    let handle = unsafe { hand_out_prepared(prepared, &mut offer) };
+    assert!(!handle.is_null() && !offer.is_null());
+    assert_eq!(unsafe { CStr::from_ptr(offer) }.to_str().unwrap(), expected);
+    unsafe { tr_free_string(offer) };
+    unsafe { tr_session_destroy(handle) };
+
+    // offer 中間有 NUL：不給 handle、不寫輸出。工作階段的所有權已經交進去，在裡面被丟掉
+    let mut prepared = loopback();
+    prepared.offer_sdp.insert(3, '\0');
+    let mut offer: *mut c_char = ptr::null_mut();
+    assert!(unsafe { hand_out_prepared(prepared, &mut offer) }.is_null());
+    assert!(offer.is_null());
+}
+
+#[test]
 fn a_null_or_non_utf8_answer_leaves_the_session_startable() {
     let events = Events::default();
     let (handle, offer) = loopback_handle();

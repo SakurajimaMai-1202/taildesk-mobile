@@ -98,7 +98,7 @@ final class NativeSession {
     /// 綁 UDP、產生 offer。會列舉網路介面，不要在主執行緒呼叫。
     /// 沒有可用的介面（Serve 模式下是沒有 Tailscale 位址）時回 nil。
     static func prepare(requireTailscale: Bool, hintIp: String?, hevcLevelId: UInt8) -> NativeSession? {
-        // 核心有可能回了 handle 卻沒寫 offer，所以先放 nil，回來再檢查
+        // 核心保證 handle 和 offer 一起給或都不給；下面還是兩個都檢查，先放 nil
         var offerPtr: UnsafeMutablePointer<CChar>? = nil
         let handle: OpaquePointer?
         if let hint = hintIp {

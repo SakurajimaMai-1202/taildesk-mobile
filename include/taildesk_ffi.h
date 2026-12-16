@@ -46,7 +46,10 @@ typedef void (*TrEventCallback)(
 char *tr_probe_interfaces_json(void);
 void tr_free_string(char *ptr);
 
-// 建立 Offer（寫入 out_sdp_json，並回傳 Prepared 狀態的 Handle）
+// 綁 UDP、建立 Offer。out_offer_sdp 不能是 NULL。
+// 成功：回傳 Prepared 狀態的 Handle，*out_offer_sdp 是 offer SDP（用 tr_free_string 釋放）。
+// 失敗（沒有可用的網路介面、建不出工作階段、out_offer_sdp 是 NULL）：回傳 NULL，*out_offer_sdp 是 NULL。
+// 不會只給其中一個。
 TrSessionHandle *tr_session_prepare(
     bool require_tailscale,
     bool explicit_bind,

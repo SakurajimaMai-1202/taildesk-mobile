@@ -263,6 +263,25 @@ pub unsafe extern "C" fn tr_free_string(ptr: *mut c_char) {
     }));
 }
 
+/// 把準備好的工作階段交給呼叫端：handle 和 offer 要嘛兩個都給，要嘛都不給。
+/// offer 轉不成 C 字串（中間有 NUL）時回空指標、不寫 `out_offer_sdp`，`prepared` 在這裡被丟掉，socket 跟著關閉。
+///
+/// # Safety
+/// `out_offer_sdp` 指向一個可寫的 `char *`。
+unsafe fn hand_out_prepared(prepared: PreparedRtcSession, out_offer_sdp: *mut *mut c_char) -> *mut TrSessionHandle {
+    let Ok(offer) = CString::new(prepared.offer_sdp.as_str()) else {
+        return ptr::null_mut();
+    };
+    let handle = Box::into_raw(Box::new(TrSessionHandle::from_prepared(prepared)));
+    unsafe { *out_offer_sdp = offer.into_raw() };
+    handle
+}
+
+/// 綁 UDP、建立 offer。成功時回 handle 並把 offer 寫進 `*out_offer_sdp`（用 `tr_free_string` 釋放）。
+/// 失敗時回空指標，`*out_offer_sdp` 是空指標，沒有東西要釋放。`out_offer_sdp` 本身是空指標也算失敗。
+///
+/// # Safety
+/// `hint_ip_utf8` 是空指標，或指向以 NUL 結尾的字串；`out_offer_sdp` 是空指標，或指向一個可寫的 `char *`。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tr_session_prepare(
     require_tailscale: bool,
@@ -272,6 +291,12 @@ pub unsafe extern "C" fn tr_session_prepare(
     out_offer_sdp: *mut *mut c_char,
 ) -> *mut TrSessionHandle {
     catch_unwind(AssertUnwindSafe(|| {
+        // 沒有地方放 offer 的工作階段沒辦法用，還沒綁 socket 就先回去
+        if out_offer_sdp.is_null() {
+            return ptr::null_mut();
+        }
+        // 先寫空指標：後面任何一步失敗，呼叫端都不會讀到沒初始化的值
+        unsafe { *out_offer_sdp = ptr::null_mut() };
         let mut hints = Vec::new();
         if !hint_ip_utf8.is_null() {
             if let Ok(s) = unsafe { CStr::from_ptr(hint_ip_utf8) }.to_str() {
@@ -292,12 +317,7 @@ pub unsafe extern "C" fn tr_session_prepare(
         let Ok(prepared) = PreparedRtcSession::create(sock, &cands, lvl, false) else {
             return ptr::null_mut();
         };
-        if !out_offer_sdp.is_null() {
-            if let Ok(cs) = CString::new(prepared.offer_sdp.clone()) {
-                unsafe { *out_offer_sdp = cs.into_raw() };
-            }
-        }
-        Box::into_raw(Box::new(TrSessionHandle::from_prepared(prepared)))
+        unsafe { hand_out_prepared(prepared, out_offer_sdp) }
     }))
     .unwrap_or(ptr::null_mut())
 }
