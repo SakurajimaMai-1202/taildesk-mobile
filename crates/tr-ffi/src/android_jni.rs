@@ -5,23 +5,27 @@ use crate::android_decoder::{AndroidDecodeStatus, AndroidHardwareDecoder};
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
+use tr_rtc::engine::EngineCommander;
 
 struct AndroidCallbacks {
     decoder: Arc<Mutex<Option<AndroidHardwareDecoder>>>,
-    self_tx: Arc<OnceLock<RunningRtcNotify>>,
+    /// IO 執行緒開始時拿到的命令入口。不存 handle 的位址：handle 被 destroy 之後位址就不能用了
+    commander: Option<EngineCommander>,
 }
 
-struct RunningRtcNotify(std::sync::mpsc::Sender<()>);
-
 impl SessionCallbacks for AndroidCallbacks {
+    fn on_started(&mut self, commander: EngineCommander) {
+        self.commander = Some(commander);
+    }
+
     fn on_video_frame(&mut self, annexb: &[u8], au: &ParsedAccessUnit<'_>, pts_90khz: u64) {
         if let Ok(mut guard) = self.decoder.lock() {
             if let Some(dec) = guard.as_mut() {
                 let st = unsafe { dec.decode_access_unit(annexb, au, pts_90khz) };
                 if matches!(st, AndroidDecodeStatus::FirstFrameRenderedToSurface) {
-                    if let Some(n) = self.self_tx.get() {
-                        let _ = n.0.send(());
+                    if let Some(commander) = &self.commander {
+                        commander.send(EngineCommand::NotifyFirstFrameDecoded);
                     }
                 }
             }
@@ -88,7 +92,7 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_attachSurfac
         if handle == 0 {
             return;
         }
-        let h = unsafe { &mut *(handle as *mut TrSessionHandle) };
+        let h = unsafe { &*(handle as *const TrSessionHandle) };
         let win = if !surface.is_null() {
             unsafe { ndk_sys::ANativeWindow_fromSurface(env.get_native_interface(), surface.as_raw()) }
         } else {
@@ -113,38 +117,19 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_startAndroid
 ) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
         if handle == 0 {
-            return -1;
+            return start_status::NULL_ARGUMENT;
         }
-        let h = unsafe { &mut *(handle as *mut TrSessionHandle) };
-        let Some(prepared) = h.prepared.take() else {
-            return -2;
-        };
+        let h = unsafe { &*(handle as *const TrSessionHandle) };
         let Ok(ans): Result<String, _> = env.get_string(&answer_sdp).map(Into::into) else {
-            return -3;
+            return start_status::BAD_UTF8;
         };
-        let notify_cell = Arc::new(OnceLock::new());
-        let (vr_tx, vr_rx) = std::sync::mpsc::channel::<()>();
-        let _ = notify_cell.set(RunningRtcNotify(vr_tx));
-
         let cb = AndroidCallbacks {
             decoder: Arc::clone(&h.android_surface),
-            self_tx: notify_cell,
+            commander: None,
         };
-        match prepared.start_with_answer(&ans, cb) {
-            Ok(run) => {
-                let handle_addr = handle as usize;
-                std::thread::spawn(move || {
-                    if vr_rx.recv().is_ok() {
-                        tr_session_notify_first_frame_decoded(handle_addr as *mut TrSessionHandle);
-                    }
-                });
-                h.running = Some(run);
-                0
-            }
-            Err(_) => -4,
-        }
+        h.start(&ans, cb)
     }))
-    .unwrap_or(-99)
+    .unwrap_or(start_status::PANIC)
 }
 
 #[unsafe(no_mangle)]

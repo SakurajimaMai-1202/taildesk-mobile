@@ -5,17 +5,135 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::IpAddr;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use tr_proto::control::InboundHostMessage;
+use tr_proto::reconnect::next_reconnect_delay_ms;
+use tr_proto::signaling::HostPlatform;
 use tr_proto::video::{ParsedAccessUnit, VideoCodecKind};
+use tr_proto::viewport::{video_rect_in_view, view_point_to_video};
 use tr_proto::wire::MouseButton;
-use tr_rtc::engine::{EngineCommand, PreparedRtcSession, RunningRtcHandle, SessionCallbacks};
+use tr_rtc::engine::{
+    EngineCommand, PreparedRtcSession, RunningRtcHandle, SessionCallbacks, SessionEndReason,
+};
 use tr_rtc::net_probe::{UdpBindPolicy, bind_session_udp, enumerate_local_interfaces};
 
-pub struct TrSessionHandle {
+/// `TrEventCallback` 的 event_kind。1 到 6 和 -1 是原本就有的，數字不能改；7 之後是後來加的。
+/// Android 的 `Listener.onHostMessage` 用同一組數字（3、4、5、6、10）。
+pub mod event_kind {
+    pub const ERROR: i32 = -1;
+    pub const CONNECTED: i32 = 1;
+    pub const DISCONNECTED: i32 = 2;
+    pub const CURSOR_SHAPE: i32 = 3;
+    pub const DISPLAY_CHANGED: i32 = 4;
+    pub const SAS_OK: i32 = 5;
+    pub const SAS_FAIL: i32 = 6;
+    /// 連線沒了、工作階段已經結束（斷線超過寬限時間，或對方關閉）
+    pub const CONNECTION_LOST: i32 = 7;
+    /// 有字元送不出去，detail 是十進位的字元數
+    pub const TEXT_NOT_SENT: i32 = 8;
+    /// 畫面大小，detail 是 "寬x高"
+    pub const VIDEO_SIZE: i32 = 9;
+    /// 主機有沒有把游標畫進畫面，detail 是 "1" 或 "0"
+    pub const CURSOR_EMBEDDED: i32 = 10;
+}
+
+/// `tr_session_start_ios` 和 Android `startAndroidSession` 的回傳值
+pub mod start_status {
+    pub const OK: i32 = 0;
+    pub const NULL_ARGUMENT: i32 = -1;
+    /// 沒有還沒啟動的工作階段：已經啟動過、啟動失敗過，或已經被 destroy 拿走
+    pub const NOT_PREPARED: i32 = -2;
+    pub const BAD_UTF8: i32 = -3;
+    /// answer 不被接受或 IO 執行緒起不來。這個工作階段已經用掉，要重新 prepare
+    pub const START_FAILED: i32 = -4;
+    pub const PANIC: i32 = -99;
+}
+
+struct SessionState {
     prepared: Option<PreparedRtcSession>,
     running: Option<RunningRtcHandle>,
+    host_platform: HostPlatform,
+}
+
+/// 每個匯出函式只拿 `&TrSessionHandle`，狀態都在鎖裡，所以除了 destroy 以外可以從任何執行緒同時呼叫。
+/// destroy 會釋放這塊記憶體，呼叫端要保證它和其他呼叫不同時發生、之後也不再用這個指標。
+pub struct TrSessionHandle {
+    state: Mutex<SessionState>,
     #[cfg(any(target_os = "android", feature = "host-typecheck"))]
     android_surface: std::sync::Arc<std::sync::Mutex<Option<android_decoder::AndroidHardwareDecoder>>>,
+}
+
+impl TrSessionHandle {
+    fn from_prepared(prepared: PreparedRtcSession) -> Self {
+        Self {
+            state: Mutex::new(SessionState {
+                prepared: Some(prepared),
+                running: None,
+                host_platform: HostPlatform::Unknown,
+            }),
+            #[cfg(any(target_os = "android", feature = "host-typecheck"))]
+            android_surface: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        }
+    }
+
+    /// 別的執行緒在持鎖時 panic 過也照樣往下做：裡面只有兩個 Option，不會停在半套的狀態
+    fn lock(&self) -> MutexGuard<'_, SessionState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 啟動期間一直持鎖，所以同時來的第二個 start 一定拿到 NOT_PREPARED
+    fn start<C: SessionCallbacks>(&self, answer_sdp: &str, callbacks: C) -> i32 {
+        let mut st = self.lock();
+        let Some(mut prepared) = st.prepared.take() else {
+            return start_status::NOT_PREPARED;
+        };
+        prepared.host_platform = st.host_platform;
+        match prepared.start_with_answer(answer_sdp, callbacks) {
+            Ok(run) => {
+                st.running = Some(run);
+                start_status::OK
+            }
+            Err(_) => start_status::START_FAILED,
+        }
+    }
+
+    /// 還沒啟動或已經關掉時什麼都不做
+    fn send(&self, cmd: EngineCommand) {
+        if let Some(run) = &self.lock().running {
+            run.send_cmd(cmd);
+        }
+    }
+
+    fn set_host_platform(&self, platform: HostPlatform) {
+        let mut st = self.lock();
+        st.host_platform = platform;
+        if let Some(run) = &st.running {
+            run.send_cmd(EngineCommand::SetHostPlatform { platform });
+        }
+    }
+
+    /// 在鎖裡把狀態拿走，放開鎖之後才關閉並等 IO 執行緒結束。
+    /// 等的時候不能持鎖：IO 執行緒的回呼可能正要呼叫這個 handle 的其他函式。
+    fn close(&self) {
+        let (prepared, running) = {
+            let mut st = self.lock();
+            (st.prepared.take(), st.running.take())
+        };
+        drop(prepared);
+        if let Some(run) = running {
+            run.shutdown();
+        }
+    }
+}
+
+/// 所有送命令的匯出函式共用：空指標和 panic 都安靜地略過
+fn send_to(handle: *mut TrSessionHandle, cmd: EngineCommand) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: 呼叫端保證指標來自 tr_session_prepare 而且還沒 destroy
+        if let Some(h) = unsafe { handle.as_ref() } {
+            h.send(cmd);
+        }
+    }));
 }
 
 pub type TrIosVideoCallback = extern "C" fn(
@@ -81,20 +199,45 @@ impl SessionCallbacks for IosCallbackBridge {
 
     fn on_host_message(&mut self, msg: InboundHostMessage) {
         match msg {
-            InboundHostMessage::CursorShape { cursor, .. } => self.emit_event(3, &cursor),
-            InboundHostMessage::DisplayConfigurationChanged => self.emit_event(4, "display-changed"),
-            InboundHostMessage::SasResult { ok: true, .. } => self.emit_event(5, "sas-ok"),
-            InboundHostMessage::SasResult { ok: false, .. } => self.emit_event(6, "sas-failed"),
+            InboundHostMessage::CursorShape { cursor, .. } => {
+                self.emit_event(event_kind::CURSOR_SHAPE, &cursor)
+            }
+            InboundHostMessage::DisplayConfigurationChanged => {
+                self.emit_event(event_kind::DISPLAY_CHANGED, "display-changed")
+            }
+            InboundHostMessage::SasResult { ok: true, .. } => self.emit_event(event_kind::SAS_OK, "sas-ok"),
+            InboundHostMessage::SasResult { ok: false, .. } => {
+                self.emit_event(event_kind::SAS_FAIL, "sas-failed")
+            }
+            InboundHostMessage::CursorEmbedded { embedded, .. } => {
+                self.emit_event(event_kind::CURSOR_EMBEDDED, if embedded { "1" } else { "0" })
+            }
             _ => {}
         }
     }
 
     fn on_connection_state(&mut self, connected: bool) {
-        self.emit_event(if connected { 1 } else { 2 }, "");
+        let kind = if connected { event_kind::CONNECTED } else { event_kind::DISCONNECTED };
+        self.emit_event(kind, "");
     }
 
     fn on_error(&mut self, reason: String) {
-        self.emit_event(-1, &reason);
+        self.emit_event(event_kind::ERROR, &reason);
+    }
+
+    fn on_session_ended(&mut self, reason: SessionEndReason) {
+        // 自己關的不用通知；引擎錯誤已經用 -1 報過了
+        if reason == SessionEndReason::ConnectionLost {
+            self.emit_event(event_kind::CONNECTION_LOST, "connection-lost");
+        }
+    }
+
+    fn on_text_not_sent(&mut self, count: u32) {
+        self.emit_event(event_kind::TEXT_NOT_SENT, &count.to_string());
+    }
+
+    fn on_video_size(&mut self, width: u32, height: u32) {
+        self.emit_event(event_kind::VIDEO_SIZE, &format!("{width}x{height}"));
     }
 }
 
@@ -151,12 +294,7 @@ pub unsafe extern "C" fn tr_session_prepare(
                 unsafe { *out_offer_sdp = cs.into_raw() };
             }
         }
-        Box::into_raw(Box::new(TrSessionHandle {
-            prepared: Some(prepared),
-            running: None,
-            #[cfg(any(target_os = "android", feature = "host-typecheck"))]
-            android_surface: std::sync::Arc::new(std::sync::Mutex::new(None)),
-        }))
+        Box::into_raw(Box::new(TrSessionHandle::from_prepared(prepared)))
     }))
     .unwrap_or(ptr::null_mut())
 }
@@ -170,58 +308,39 @@ pub unsafe extern "C" fn tr_session_start_ios(
     on_event: TrEventCallback,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
-        if handle.is_null() || answer_sdp_utf8.is_null() {
-            return -1;
+        if answer_sdp_utf8.is_null() {
+            return start_status::NULL_ARGUMENT;
         }
-        let h = unsafe { &mut *handle };
-        let Some(prepared) = h.prepared.take() else {
-            return -2;
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return start_status::NULL_ARGUMENT;
         };
+        // 先看字串再動工作階段，UTF-8 不對時 prepared 還留著可以再試
         let Ok(ans) = unsafe { CStr::from_ptr(answer_sdp_utf8) }.to_str() else {
-            return -3;
+            return start_status::BAD_UTF8;
         };
         let bridge = IosCallbackBridge {
             user_data: SendPtr(user_data),
             on_video,
             on_event,
         };
-        match prepared.start_with_answer(ans, bridge) {
-            Ok(run) => {
-                h.running = Some(run);
-                0
-            }
-            Err(_) => -4,
-        }
+        h.start(ans, bridge)
     }))
-    .unwrap_or(-99)
-}
-
-fn with_running<F: FnOnce(&RunningRtcHandle)>(handle: *mut TrSessionHandle, f: F) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !handle.is_null() {
-            let h = unsafe { &*handle };
-            if let Some(run) = &h.running {
-                f(run);
-            }
-        }
-    }));
+    .unwrap_or(start_status::PANIC)
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tr_session_notify_first_frame_decoded(handle: *mut TrSessionHandle) {
-    with_running(handle, |r| r.send_cmd(EngineCommand::NotifyFirstFrameDecoded));
+    send_to(handle, EngineCommand::NotifyFirstFrameDecoded);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tr_session_request_keyframe(handle: *mut TrSessionHandle) {
-    with_running(handle, |r| r.send_cmd(EngineCommand::RequestKeyframe));
+    send_to(handle, EngineCommand::RequestKeyframe);
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tr_session_pointer_move(handle: *mut TrSessionHandle, x_norm: f32, y_norm: f32) {
-    with_running(handle, |r| {
-        r.send_cmd(EngineCommand::PointerMove { x: x_norm, y: y_norm })
-    });
+    send_to(handle, EngineCommand::PointerMove { x: x_norm, y: y_norm });
 }
 
 #[unsafe(no_mangle)]
@@ -233,14 +352,15 @@ pub extern "C" fn tr_session_mouse_button(
     y_norm: f32,
 ) {
     if let Some(btn) = MouseButton::from_u8(button) {
-        with_running(handle, |r| {
-            r.send_cmd(EngineCommand::MouseButton {
+        send_to(
+            handle,
+            EngineCommand::MouseButton {
                 down,
                 btn,
                 x: x_norm,
                 y: y_norm,
-            })
-        });
+            },
+        );
     }
 }
 
@@ -251,14 +371,15 @@ pub extern "C" fn tr_session_wheel(
     dy: f32,
     pixel_units: bool,
 ) {
-    with_running(handle, |r| {
-        r.send_cmd(EngineCommand::Wheel {
+    send_to(
+        handle,
+        EngineCommand::Wheel {
             dx,
             dy,
             pixel_units,
             with_cursor: true,
-        })
-    });
+        },
+    );
 }
 
 #[unsafe(no_mangle)]
@@ -272,20 +393,20 @@ pub unsafe extern "C" fn tr_session_key(
         return;
     }
     if let Ok(code) = unsafe { CStr::from_ptr(w3c_code_utf8) }.to_str() {
-        let owned = code.to_string();
-        with_running(handle, |r| {
-            r.send_cmd(EngineCommand::Key {
+        send_to(
+            handle,
+            EngineCommand::Key {
                 down,
                 repeat,
-                code: owned,
-            })
-        });
+                code: code.to_string(),
+            },
+        );
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tr_session_set_modifiers(handle: *mut TrSessionHandle, mods: u8) {
-    with_running(handle, |r| r.send_cmd(EngineCommand::SetModifiers { mods }));
+    send_to(handle, EngineCommand::SetModifiers { mods });
 }
 
 #[unsafe(no_mangle)]
@@ -294,27 +415,130 @@ pub unsafe extern "C" fn tr_session_text_input(handle: *mut TrSessionHandle, tex
         return;
     }
     if let Ok(txt) = unsafe { CStr::from_ptr(text_utf8) }.to_str() {
-        let owned = txt.to_string();
-        with_running(handle, |r| r.send_cmd(EngineCommand::TextInput { text: owned }));
+        send_to(handle, EngineCommand::TextInput { text: txt.to_string() });
     }
+}
+
+/// 設定主機平台（`/api/status` 的 `platform`："macos"、"windows"、"linux"）。
+/// 啟動前後都可以呼叫。空指標、不是 UTF-8 或不認得的字串都當成不知道，文字照舊用 JSON `text` 送。
+///
+/// # Safety
+/// `platform_utf8` 是空指標，或指向以 NUL 結尾的字串。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tr_session_set_host_platform(
+    handle: *mut TrSessionHandle,
+    platform_utf8: *const c_char,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(h) = (unsafe { handle.as_ref() }) else {
+            return;
+        };
+        let platform = if platform_utf8.is_null() {
+            HostPlatform::Unknown
+        } else {
+            unsafe { CStr::from_ptr(platform_utf8) }
+                .to_str()
+                .map_or(HostPlatform::Unknown, HostPlatform::from_status)
+        };
+        h.set_host_platform(platform);
+    }));
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn tr_session_send_sas(handle: *mut TrSessionHandle) {
-    with_running(handle, |r| r.send_cmd(EngineCommand::SendWindowsSas));
+    send_to(handle, EngineCommand::SendWindowsSas);
 }
 
+/// 關閉工作階段、等 IO 執行緒結束，然後釋放 handle。回來之後不會再有任何回呼。
+///
+/// # Safety
+/// 同一個 handle 只能 destroy 一次；不能和這個 handle 的其他呼叫同時進行，之後也不能再用它。
+/// 不要在回呼裡呼叫。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tr_session_destroy(handle: *mut TrSessionHandle) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !handle.is_null() {
-            let mut boxed = unsafe { Box::from_raw(handle) };
-            if let Some(run) = boxed.running.take() {
-                run.shutdown();
-            }
+        if handle.is_null() {
+            return;
         }
+        unsafe { &*handle }.close();
+        drop(unsafe { Box::from_raw(handle) });
     }));
+}
+
+/// 第 `attempt` 次重連（從 0 算）之前要等幾毫秒；回 -1 代表已經超過放棄的總時間，不要再試。
+/// 每次重連都是重新 prepare、重新送 offer，舊的工作階段由 App 那一層去 DELETE。
+#[unsafe(no_mangle)]
+pub extern "C" fn tr_reconnect_delay_ms(attempt: u32, is_direct_mode: bool) -> i64 {
+    match next_reconnect_delay_ms(attempt, is_direct_mode) {
+        Some(ms) => i64::try_from(ms).unwrap_or(i64::MAX),
+        None => -1,
+    }
+}
+
+/// 畫面等比例放進 View 之後佔的矩形（View 座標，原點在左上）。
+/// 參數不合理（寬高是 0、不是有限數）或任何輸出指標是空的就回 false，不寫任何東西。
+///
+/// # Safety
+/// 四個輸出指標各指向一個可寫的 float。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tr_video_rect_in_view(
+    video_w: u32,
+    video_h: u32,
+    view_w: f32,
+    view_h: f32,
+    out_x: *mut f32,
+    out_y: *mut f32,
+    out_w: *mut f32,
+    out_h: *mut f32,
+) -> bool {
+    if out_x.is_null() || out_y.is_null() || out_w.is_null() || out_h.is_null() {
+        return false;
+    }
+    let Some(rect) = video_rect_in_view(video_w, video_h, view_w, view_h) else {
+        return false;
+    };
+    unsafe {
+        *out_x = rect.x;
+        *out_y = rect.y;
+        *out_w = rect.width;
+        *out_h = rect.height;
+    }
+    true
+}
+
+/// View 上的一點換成畫面的正規化座標（0 到 1，可以直接給 pointer_move、mouse_button）。
+/// 回 1：點在畫面上。回 0：點在黑邊上，輸出是夾到畫面邊緣的座標。回 -1：參數不合理，不寫任何東西。
+///
+/// # Safety
+/// 兩個輸出指標各指向一個可寫的 float。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tr_view_point_to_video(
+    video_w: u32,
+    video_h: u32,
+    view_w: f32,
+    view_h: f32,
+    view_x: f32,
+    view_y: f32,
+    out_x_norm: *mut f32,
+    out_y_norm: *mut f32,
+) -> i32 {
+    if out_x_norm.is_null() || out_y_norm.is_null() {
+        return -1;
+    }
+    let Some(point) = video_rect_in_view(video_w, video_h, view_w, view_h)
+        .and_then(|rect| view_point_to_video(&rect, view_x, view_y))
+    else {
+        return -1;
+    };
+    unsafe {
+        *out_x_norm = point.x_norm;
+        *out_y_norm = point.y_norm;
+    }
+    i32::from(point.inside)
 }
 
 #[cfg(any(target_os = "android", feature = "host-typecheck"))]
 mod android_jni;
+
+#[cfg(test)]
+mod tests;

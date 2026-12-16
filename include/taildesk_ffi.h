@@ -3,6 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// 執行緒規則
+// - 除了 tr_session_destroy 以外，同一個 handle 的函式可以從任何執行緒同時呼叫（內部有鎖）。
+// - tr_session_destroy 會釋放 handle：不能和同一個 handle 的其他呼叫同時進行，
+//   回來之後這個指標就不能再傳給任何函式，也不能 destroy 第二次。不要在回呼裡呼叫它。
+// - 回呼都在函式庫自己的 IO 執行緒上執行。tr_session_destroy 回來之後不會再有回呼。
+// - handle 傳 NULL 時所有函式都不做事。
 typedef struct TrSessionHandle TrSessionHandle;
 
 typedef void (*TrIosVideoCallback)(
@@ -18,9 +24,23 @@ typedef void (*TrIosVideoCallback)(
 
 typedef void (*TrEventCallback)(
     void *user_data,
-    int32_t event_kind, // 1=connected, 2=disconnected, 3=cursor_shape, 4=display_changed, 5=sas_ok, 6=sas_fail, -1=error
-    const char *detail_utf8
+    int32_t event_kind, // 見下面的 TR_EVENT_*
+    const char *detail_utf8 // 只在回呼期間有效
 );
+
+// event_kind 的值。1 到 6 和 -1 是原本就有的，7 之後是後來加的。
+#define TR_EVENT_ERROR (-1)          // 引擎錯誤，工作階段已經結束；detail 是錯誤訊息
+#define TR_EVENT_CONNECTED 1         // 連上了，或斷線後在寬限時間內恢復
+#define TR_EVENT_DISCONNECTED 2      // ICE 回報斷線，可能自己恢復；工作階段還在
+#define TR_EVENT_CURSOR_SHAPE 3      // detail 是游標名稱
+#define TR_EVENT_DISPLAY_CHANGED 4
+#define TR_EVENT_SAS_OK 5
+#define TR_EVENT_SAS_FAIL 6
+#define TR_EVENT_CONNECTION_LOST 7   // 連線沒了，工作階段已經結束（斷線超過寬限時間，或對方關閉）。
+                                     // 要重連就 destroy 這個 handle，照 tr_reconnect_delay_ms 等過之後重新 prepare
+#define TR_EVENT_TEXT_NOT_SENT 8     // 有字元送不出去（主機是 Linux，字元對不到按鍵）；detail 是十進位的字元數
+#define TR_EVENT_VIDEO_SIZE 9        // 畫面大小（從關鍵幀的 SPS 讀到，第一次和每次改變時）；detail 是 "寬x高"
+#define TR_EVENT_CURSOR_EMBEDDED 10  // 主機有沒有把游標畫進畫面；detail 是 "1" 或 "0"
 
 // M0 網卡探針：回傳 JSON 字串，呼叫端須以 tr_free_string 釋放
 char *tr_probe_interfaces_json(void);
@@ -35,6 +55,9 @@ TrSessionHandle *tr_session_prepare(
     char **out_offer_sdp
 );
 
+// 回傳值：0 成功；-1 handle 或 answer 是 NULL；-2 沒有還沒啟動的工作階段（已經啟動過或啟動失敗過）；
+// -3 answer 不是 UTF-8（工作階段還在，可以再試）；-4 answer 不被接受或 IO 執行緒起不來
+// （工作階段已經用掉，要重新 prepare）；-99 內部 panic。
 int32_t tr_session_start_ios(
     TrSessionHandle *handle,
     const char *answer_sdp_utf8,
@@ -50,6 +73,33 @@ void tr_session_mouse_button(TrSessionHandle *handle, bool down, uint8_t button,
 void tr_session_wheel(TrSessionHandle *handle, float dx, float dy, bool pixel_units);
 void tr_session_key(TrSessionHandle *handle, bool down, bool repeat, const char *w3c_code_utf8);
 void tr_session_set_modifiers(TrSessionHandle *handle, uint8_t mods);
+// 主機是 Linux 時（見 tr_session_set_host_platform）文字會變成一個字元一組按鍵事件，
+// 對不到按鍵的字元不會送出，數量用 TR_EVENT_TEXT_NOT_SENT 回報。
 void tr_session_text_input(TrSessionHandle *handle, const char *text_utf8);
+// 主機平台：GET /api/status 的 platform（"macos"、"windows"、"linux"）。啟動前後都可以呼叫。
+// NULL 或不認得的字串當成不知道，文字照舊用 JSON text 送。
+void tr_session_set_host_platform(TrSessionHandle *handle, const char *platform_utf8);
 void tr_session_send_sas(TrSessionHandle *handle);
+// 關閉工作階段、等 IO 執行緒結束，然後釋放 handle。限制見檔案開頭的執行緒規則。
 void tr_session_destroy(TrSessionHandle *handle);
+
+// 第 attempt 次重連（從 0 算）之前要等幾毫秒；回 -1 代表已經超過放棄的總時間，不要再試。
+// 每次重連都是重新 prepare、重新送 offer；舊的工作階段由 App 去 DELETE。
+int64_t tr_reconnect_delay_ms(uint32_t attempt, bool is_direct_mode);
+
+// 畫面等比例放進 View 之後佔的矩形（View 座標，原點在左上）。
+// 參數不合理或任何輸出指標是 NULL 就回 false，不寫輸出。
+bool tr_video_rect_in_view(
+    uint32_t video_w, uint32_t video_h,
+    float view_w, float view_h,
+    float *out_x, float *out_y, float *out_w, float *out_h
+);
+
+// View 上的一點換成畫面的正規化座標（0 到 1），可以直接給 pointer_move 和 mouse_button。
+// 回 1：點在畫面上。回 0：點在黑邊上，輸出是夾到畫面邊緣的座標。回 -1：參數不合理，不寫輸出。
+int32_t tr_view_point_to_video(
+    uint32_t video_w, uint32_t video_h,
+    float view_w, float view_h,
+    float view_x, float view_y,
+    float *out_x_norm, float *out_y_norm
+);

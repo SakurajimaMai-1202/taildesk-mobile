@@ -1657,8 +1657,10 @@ name = "tr-ffi"
 version = "0.1.0"
 dependencies = [
  "jni",
+ "mio",
  "ndk-sys",
  "serde_json",
+ "str0m",
  "tr-proto",
  "tr-rtc",
 ]
