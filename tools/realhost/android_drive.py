@@ -30,6 +30,14 @@ except Exception:  # noqa: BLE001
     pass
 
 
+# 沒有硬體加速的模擬器慢很多：RH_SLOW 是所有等待和 adb 逾時的倍數
+SLOW = max(1.0, float(os.environ.get("RH_SLOW", "1") or "1"))
+
+
+def nap(seconds):
+    time.sleep(seconds * SLOW)
+
+
 def redact(text):
     for s in SECRETS:
         if s:
@@ -51,7 +59,7 @@ class Adb:
 
     def run(self, *args, timeout=30, binary=False):
         try:
-            p = subprocess.run([self.path] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+            p = subprocess.run([self.path] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout * SLOW)
         except subprocess.TimeoutExpired:
             return b"" if binary else ""
         if binary:
@@ -79,7 +87,7 @@ class Ui:
                 if self._parse_xml(xml):
                     self.source = "uiautomator"
                     return True
-            time.sleep(0.7)
+            nap(0.7)
         if self._parse_dumpsys(self.adb.shell("dumpsys activity top", timeout=20)):
             self.source = "dumpsys"
             return True
@@ -219,7 +227,7 @@ class Driver:
     def hide_keyboard_if_shown(self):
         if "mInputShown=true" in self.adb.shell("dumpsys input_method"):
             self.adb.shell("input keyevent 4")
-            time.sleep(0.8)
+            nap(0.8)
             say("soft keyboard was up, closed it")
 
     def app_alive(self):
@@ -234,7 +242,7 @@ class Driver:
         if demo:
             cmd += " --es demo " + demo
         say(self.adb.shell(cmd, timeout=40).strip().replace("\n", " | "))
-        time.sleep(2.5)
+        nap(2.5)
 
     def state_line(self):
         page = "session" if self.ui.has("session_view") else ("connect" if self.ui.has("connect_button") else "?")
@@ -255,15 +263,15 @@ class Driver:
             return False
         self.shot("rh-%s-00-connect-empty" % tag)
         self.tap("host_input")
-        time.sleep(0.6)
+        nap(0.6)
         self.type_text(base)
         self.hide_keyboard_if_shown()
         self.ui.refresh()
         self.tap("token_input")
-        time.sleep(0.6)
+        nap(0.6)
         self.type_text(token, secret=True)
         self.hide_keyboard_if_shown()
-        time.sleep(0.5)
+        nap(0.5)
         self.ui.refresh()
         say("fields: host_input=%r" % self.ui.text("host_input"))
         self.shot("rh-%s-01-connect-filled" % tag)
@@ -275,9 +283,9 @@ class Driver:
         seen = []
         first = True
         layout_hits = 0
-        deadline = time.time() + 50
+        deadline = time.time() + 50 * SLOW
         while time.time() < deadline:
-            time.sleep(0.4 if first else 1.2)
+            nap(0.4 if first else 1.2)
             ok = self.ui.refresh()
             line = self.state_line() if ok else "ui unreadable"
             if not seen or seen[-1] != line:
@@ -339,11 +347,11 @@ class Driver:
     def set_rotation(self, landscape):
         self.adb.shell("settings put system accelerometer_rotation 0")
         self.adb.shell("settings put system user_rotation %d" % (1 if landscape else 0))
-        time.sleep(3.0)
+        nap(3.0)
 
     def session(self):
         results = {}
-        time.sleep(3.0)
+        nap(3.0)
         self.shot("rh-10-session-portrait")
         self.host_shot("rh-host-10-during-session")
         st = self.host("status")
@@ -356,19 +364,19 @@ class Driver:
         self.ui.refresh()
         if self.ui.has("keyboard_button"):
             self.tap("keyboard_button")
-            time.sleep(1.2)
+            nap(1.2)
             self.ui.refresh()
         if self.ui.has("text_input") and self.ui.has("send_button"):
             self.tap("text_input")
-            time.sleep(0.6)
+            nap(0.6)
             self.type_text(TYPED)
             self.hide_keyboard_if_shown()
-            time.sleep(0.6)
+            nap(0.6)
             self.ui.refresh()
             self.shot("rh-11-typing-before-send")
             if self.ui.has("send_button"):
                 self.tap("send_button")
-            time.sleep(3.0)
+            nap(3.0)
             self.shot("rh-12-typed-portrait")
             self.host_shot("rh-host-12-after-typing")
             after = self.host_notepad_text()
@@ -388,7 +396,7 @@ class Driver:
             cx, cy = (l + r) // 2, (t + b) // 2
             c0 = self.host_cursor()
             self.adb.shell("input swipe %d %d %d %d 700" % (cx - 120, cy - 40, cx + 160, cy + 90))
-            time.sleep(1.5)
+            nap(1.5)
             c1 = self.host_cursor()
             say("host cursor before %s after %s" % (c0, c1))
             results["POINTER_MOVED_ON_HOST"] = (c0 != c1) if (c0 and c1) else "unknown"
@@ -399,7 +407,7 @@ class Driver:
         self.ui.refresh()
         if self.ui.has("key_panel") and self.ui.has("keyboard_button"):
             self.tap("keyboard_button")
-            time.sleep(1.2)
+            nap(1.2)
         self.shot("rh-14-session-portrait-clean")
         self.set_rotation(True)
         self.shot("rh-15-session-landscape")
@@ -417,7 +425,7 @@ class Driver:
         self.set_rotation(False)
 
         # 再放著一下，確認還連著
-        time.sleep(12)
+        nap(12)
         ok = self.ui.refresh()
         say("after holding: " + (self.state_line() if ok else "ui unreadable"))
         results["STILL_CONNECTED_AT_END"] = CONNECTED in (self.ui.text("status_text") or "")
@@ -426,7 +434,7 @@ class Driver:
         # 中斷
         if self.ui.has("disconnect_button"):
             self.tap("disconnect_button")
-            time.sleep(4.0)
+            nap(4.0)
             self.ui.refresh()
             say("after disconnect: " + self.state_line())
             self.shot("rh-18-after-disconnect")
@@ -449,26 +457,26 @@ class Driver:
         rec = subprocess.Popen(
             [self.adb.path, "shell", "screenrecord --time-limit 14 --bit-rate 2500000 --size 1200x540 " + remote],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        time.sleep(1.5)
+        nap(1.5)
         self.adb.shell("input tap %d %d" % (kx, ky))
-        time.sleep(0.8)
+        nap(0.8)
         self.ui.refresh()
         if self.ui.has("text_input") and self.ui.has("send_button"):
             sx, sy = self.ui.center("send_button")
             self.tap("text_input")
             self.type_text(TYPED_2)
             self.adb.shell("input tap %d %d" % (sx, sy))
-            time.sleep(1.2)
+            nap(1.2)
         self.adb.shell("input tap %d %d" % (kx, ky))
-        time.sleep(0.6)
+        nap(0.6)
         self.adb.shell("input swipe %d %d %d %d 900" % (cx - 300, cy - 120, cx + 200, cy + 60))
         self.adb.shell("input swipe %d %d %d %d 900" % (cx + 200, cy + 60, cx - 100, cy + 150))
         try:
-            out, _ = rec.communicate(timeout=30)
+            out, _ = rec.communicate(timeout=30 * SLOW)
             say("screenrecord: " + out.decode("utf-8", "replace").strip()[:200])
         except subprocess.TimeoutExpired:
             rec.kill()
-        time.sleep(1.0)
+        nap(1.0)
         local = os.path.join(self.out, "rh-clip-landscape.mp4")
         say(self.adb.run("pull", remote, local, timeout=60).strip()[:200])
         if os.path.exists(local) and os.path.getsize(local) > 20000:

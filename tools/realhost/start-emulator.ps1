@@ -14,13 +14,26 @@ $pidFile = Join-Path $tmp 'emulator.pid'
 $cfgFile = Join-Path $tmp 'emulator.cfg'
 $log = Join-Path $tmp 'emulator.log'
 
-$common = @('-avd', $Avd, '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-memory', '3072', '-cores', '2', '-verbose')
+$common = @('-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-memory', '3072', '-verbose', '-gpu', 'swiftshader_indirect')
+# 前兩輪：這種機器上 WHPX 建不起分割區（hr=c0350005），跟顯示設定無關。
+# 所以先再試兩種 WHPX 的變化，都不行就退到不用硬體加速（很慢，用比較輕的 Android 11 映像）。
 $configs = @(
-    @{ name = 'swiftshader'; args = @('-gpu', 'swiftshader_indirect') },
-    @{ name = 'swiftshader-no-vulkan'; args = @('-gpu', 'swiftshader_indirect', '-feature', '-Vulkan') },
-    @{ name = 'angle'; args = @('-gpu', 'angle_indirect') },
-    @{ name = 'default-gpu'; args = @() }
+    @{ name = 'whpx'; avd = $Avd; args = @('-cores', '2') },
+    @{ name = 'whpx-1core'; avd = $Avd; args = @('-cores', '1') },
+    @{ name = 'whpx-irqchip-off'; avd = $Avd; args = @('-cores', '2', '-qemu', '-accel', 'whpx,kernel-irqchip=off') },
+    @{ name = 'no-accel'; avd = "$Avd-tcg"; args = @('-cores', '2', '-accel', 'off') }
 )
+
+function Emu-Args($cfg) { return @('-avd', $cfg.avd) + $common + $cfg.args }
+
+function Key-Lines {
+    foreach ($f in @($log, "$log.err")) {
+        if (Test-Path $f) {
+            Select-String -Path $f -Pattern 'WHPX|whpx|ERROR|FATAL|PANIC|accel|hypervisor|Hypervisor' -ErrorAction SilentlyContinue |
+                Select-Object -First 14 | ForEach-Object { $l = $_.Line; if ($l.Length -gt 260) { $l = $l.Substring(0, 260) }; Write-Host "key: $l" }
+        }
+    }
+}
 
 function Tail-Logs([int]$n) {
     foreach ($f in @($log, "$log.err")) {
@@ -47,7 +60,7 @@ function Start-Direct($cfg) {
     # 不讓執行器把它算成這個步驟的行程
     $env:RUNNER_TRACKING_ID = ''
     Remove-Item $log, "$log.err" -ErrorAction SilentlyContinue
-    $p = Start-Process -FilePath $emu -ArgumentList ($common + $cfg.args) -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
+    $p = Start-Process -FilePath $emu -ArgumentList (Emu-Args $cfg) -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
     $null = $p.Handle
     return $p
 }
@@ -55,7 +68,7 @@ function Start-Direct($cfg) {
 function Start-Detached($cfg) {
     # 透過系統的行程服務開，不是這個步驟的子行程
     $cmdFile = Join-Path $tmp 'run-emulator.cmd'
-    $line = '"' + $emu + '" ' + (($common + $cfg.args) -join ' ') + ' > "' + $log + '" 2> "' + $log + '.err"'
+    $line = '"' + $emu + '" ' + ((Emu-Args $cfg) -join ' ') + ' > "' + $log + '" 2> "' + $log + '.err"'
     Set-Content -Path $cmdFile -Encoding ascii -Value @(
         '@echo off',
         ('set "ANDROID_AVD_HOME=' + $env:ANDROID_AVD_HOME + '"'),
@@ -87,11 +100,12 @@ if ($Mode -eq 'start') {
         if ($alive) {
             Set-Content -Path $pidFile -Value $p.Id
             Set-Content -Path $cfgFile -Value $cfg.name
-            Write-Host "EMULATOR_START: alive after 45 s with '$($cfg.name)'; processes: $((Emulator-Processes) -join ' ')"
+            Write-Host "EMULATOR_START: alive after 45 s with '$($cfg.name)' (avd $($cfg.avd)); processes: $((Emulator-Processes) -join ' ')"
             exit 0
         }
         Write-Host "attempt '$($cfg.name)' exited after about $([int]((Get-Date) - $since).TotalSeconds) s, exit code $($p.ExitCode)"
-        Tail-Logs 25
+        Key-Lines
+        Tail-Logs 8
         Crash-Events $since
     }
     Write-Host '::error::模擬器每一組設定都在 45 秒內結束'

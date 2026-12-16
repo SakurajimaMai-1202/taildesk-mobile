@@ -880,10 +880,32 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         addressField.text = address
         tokenField.text = defaults.string(forKey: "connectToken")
         launchTypeText = defaults.string(forKey: "connectType")
+        launchTraceStart = Date()
+        launchTrace("launch-connect requested")
         connectTapped()
     }
 
+    /// 自動化連線時把狀態變化記到 Documents/connect-trace.txt（只有狀態和秒數，沒有位址和 token）
+    private var launchTraceStart: Date?
+
+    private func launchTrace(_ line: String) {
+        guard let start = launchTraceStart,
+              let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url: URL = dir.appendingPathComponent("connect-trace.txt")
+        let stamp: String = String(format: "%.2f", Date().timeIntervalSince(start))
+        let text: String = "\(stamp) \(line)\n"
+        guard let data = text.data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url)
+        }
+    }
+
     private func sendLaunchTextIfConnected(_ state: SessionController.State) {
+        launchTrace("state=\(state)")
         guard state == .connected, let text = launchTypeText else { return }
         launchTypeText = nil
         let raw: Double = UserDefaults.standard.double(forKey: "connectTypeDelay")
@@ -891,6 +913,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self, self.demo == nil, self.controller?.state == .connected else { return }
             self.controller?.sendText(text)
+            self.launchTrace("text sent (\(text.count) characters)")
         }
     }
     #endif
@@ -984,6 +1007,9 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     }
 
     func sessionController(_ controller: SessionController, didPost notice: String) {
+        #if DEBUG
+        launchTrace("notice=\(notice)")
+        #endif
         showNotice(notice)
     }
 
