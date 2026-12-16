@@ -12,6 +12,18 @@ tr-proto = { path = "../tr-proto" }
 tr-rtc = { path = "../tr-rtc" }
 serde_json.workspace = true
 
+[features]
+# 在桌面主機上對 Android 專用模組（android_jni、android_decoder）做型別檢查：
+#   cargo check -p tr-ffi --features host-typecheck
+# 只能 check。這不是 Android 建置，NDK 的函式在主機上沒有東西可以連結，所以不能 build 或 test。
+host-typecheck = ["dep:jni", "dep:ndk-sys", "ndk-sys/test"]
+
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
-ndk-sys = "0.6"
+# media：連結 libmediandk（AMediaCodec、AMediaFormat）。ANativeWindow_fromSurface 和
+# ANativeWindow_release 在 libandroid 裡，ndk-sys 本來就會連結。
+ndk-sys = { version = "0.6", features = ["media"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+jni = { version = "0.21", optional = true }
+ndk-sys = { version = "0.6", optional = true }

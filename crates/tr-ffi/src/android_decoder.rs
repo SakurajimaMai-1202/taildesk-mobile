@@ -1,5 +1,3 @@
-#![cfg(target_os = "android")]
-
 use ndk_sys::*;
 use std::ffi::{CStr, CString};
 use std::ptr;
