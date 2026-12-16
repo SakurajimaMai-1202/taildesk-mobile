@@ -5,7 +5,7 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "15.0"
-  developmentLanguage: zh-Hant
+  developmentLanguage: en
   createIntermediateGroups: true
 
 settings:
@@ -60,6 +60,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.taildesk.tests
         GENERATE_INFOPLIST_FILE: YES
 
+  # 在模擬器裡對遠端畫面做真的觸控（連真主機那一輪用，見 tools/realhost/mac-ios.sh）。
+  # 沒有連線設定時整個測試會自己跳過
+  TailDeskUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: TailDeskUITests
+    dependencies:
+      - target: TailDesk
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.taildesk.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: TailDesk
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+
 schemes:
   TailDesk:
     build:
@@ -75,3 +91,12 @@ schemes:
       config: Debug
       targets:
         - TailDeskTests
+  TailDeskUITests:
+    build:
+      targets:
+        TailDesk: all
+        TailDeskUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - TailDeskUITests

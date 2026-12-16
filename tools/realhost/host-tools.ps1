@@ -1,7 +1,7 @@
 # Windows 代管機器上給 android_drive.py 和工作流程用的小工具：整理桌面、截主機畫面、讀游標位置、讀記事本內容。
 # 只在 CI 的拋棄式機器上跑。
 param(
-    [string]$Action = 'desktop',   # desktop | shot | cursor | notepad-text | activate | status
+    [string]$Action = 'desktop',   # desktop | shot | cursor | notepad-text | activate | status | foreground | unfocus
     [string]$Path = ''
 )
 
@@ -70,6 +70,34 @@ public static class RhNative {
     public static extern bool MoveWindow(IntPtr hwnd, int x, int y, int w, int h, bool repaint);
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    public static int ForegroundPid() {
+        IntPtr h = GetForegroundWindow();
+        if (h == IntPtr.Zero) return 0;
+        uint pid;
+        GetWindowThreadProcessId(h, out pid);
+        return (int)pid;
+    }
+
+    public static string WindowRect(IntPtr hwnd) {
+        RECT r;
+        if (!GetWindowRect(hwnd, out r)) return null;
+        return r.Left + "," + r.Top + "," + r.Right + "," + r.Bottom;
+    }
 
     public static DEVMODE NewMode() {
         DEVMODE dm = new DEVMODE();
@@ -153,6 +181,44 @@ switch ($Action) {
     }
 
     'activate' { Activate-Notepad; break }
+
+    'foreground' {
+        # 現在最前面的視窗屬於哪個程式，還有記事本的位置：手機點一下之後用來看主機有沒有收到點擊
+        $fg = [RhNative]::ForegroundPid()
+        $name = ''
+        if ($fg -gt 0) {
+            $fp = Get-Process -Id $fg -ErrorAction SilentlyContinue
+            if ($fp) { $name = $fp.ProcessName }
+        }
+        Write-Host "FOREGROUND pid=$fg name=$name"
+        $p = Notepad-Process
+        if ($p) {
+            Write-Host "NOTEPAD_PID $($p.Id)"
+            $rect = [RhNative]::WindowRect($p.MainWindowHandle)
+            if ($rect) { Write-Host "NOTEPAD_RECT $rect" }
+        } else { Write-Host 'notepad: not running' }
+        break
+    }
+
+    'unfocus' {
+        # 把檔案總管的視窗叫到最前面，讓記事本不是最前面的視窗
+        $ok = $false
+        try {
+            $sh = New-Object -ComObject WScript.Shell
+            $shell = New-Object -ComObject Shell.Application
+            foreach ($win in $shell.Windows()) {
+                try {
+                    $title = [string]$win.LocationName
+                    if ($title) { $ok = $sh.AppActivate($title) }
+                    if (-not $ok) { $ok = [RhNative]::SetForegroundWindow([IntPtr][long]$win.HWND) }
+                } catch {}
+                if ($ok) { break }
+            }
+        } catch { Write-Host "unfocus failed: $($_.Exception.Message)" }
+        Start-Sleep -Milliseconds 500
+        Write-Host "explorer window activated: $ok"
+        break
+    }
 
     'status' {
         $cliFile = Join-Path $work 'cli.txt'
@@ -240,8 +306,8 @@ switch ($Action) {
             'TailDesk real-host test',
             '',
             "Host: TailRemote $env:TAILREMOTE_VERSION on a GitHub Actions Windows runner",
-            'Client: TailDesk (this repository) in an Android emulator',
-            'Mode: Direct, same machine',
+            'Client: TailDesk (this repository) in an Android emulator on a second runner',
+            'Mode: Direct, through a WireGuard tunnel between the two runners',
             '',
             'Text typed on the phone appears below:',
             '',

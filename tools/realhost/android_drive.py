@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""在模擬器裡操作 TailDesk，連上同一台機器上的真 TailRemote 主機，把看到的畫面存下來。
+"""在模擬器裡操作 TailDesk，連上真的 TailRemote 主機，把看到的畫面存下來。
 
+主機可以在同一台機器上（--host-tools：直接跑 host-tools.ps1），
+也可以在通道另一頭的機器上（--host-agent：問那邊的 host_agent.py）。
 只透過 adb 操作畫面（點欄位、打字、按按鈕），App 本身沒有為了這個測試多開任何入口。
 token 從檔案讀，不會印出來；所有輸出都先把 token 換掉。
 截圖除了存檔，最後也用 base64 印在紀錄裡（-----BEGIN SHOT 檔名----- 到 -----END SHOT-----）。
@@ -8,16 +10,21 @@ token 從檔案讀，不會印出來；所有輸出都先把 token 換掉。
 
 import argparse
 import base64
+import math
 import os
 import re
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 
 PKG = "com.taildesk.mobile"
 ACT = PKG + "/.MainActivity"
-CONNECTED = "已連線"
+# 狀態標籤顯示的字（App 的預設語言是英文；模擬器也是英文）。要整個相等，「Disconnected」不算
+CONNECTED = "Connected"
 TYPED = "Hello from TailDesk on Android"
 TYPED_2 = "typed live over WebRTC"
 
@@ -51,6 +58,10 @@ def say(msg=""):
     line = "[%6.1fs] %s" % (time.time() - T0, redact(str(msg)))
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
+
+
+def is_connected(text):
+    return (text or "").strip() == CONNECTED
 
 
 class Adb:
@@ -165,12 +176,31 @@ class Driver:
         self.ui = Ui(self.adb)
         self.out = args.out
         self.host_tools = args.host_tools
+        self.host_agent = (args.host_agent or "").rstrip("/")
+        # 代理在通道另一頭，不經過任何代理伺服器
+        self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.shots = []
         self.connected_how = ""
         os.makedirs(self.out, exist_ok=True)
 
     # ---- 主機那一側 ----
+    def has_host(self):
+        return bool(self.host_tools or self.host_agent)
+
+    def agent_get(self, path, timeout=90):
+        """回傳 (狀態碼, 內容 bytes, 標頭)。連不上時狀態碼是 0。"""
+        try:
+            with self.http.open(self.host_agent + path, timeout=timeout) as r:
+                return r.status, r.read(), r.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+        except Exception as e:  # noqa: BLE001
+            return 0, ("host agent not reachable: %s" % type(e).__name__).encode(), {}
+
     def host(self, action, path=None):
+        if self.host_agent:
+            _code, body, _h = self.agent_get("/host/" + action)
+            return body.decode("utf-8", "replace").replace("\r", "")
         if not self.host_tools:
             return ""
         cmd = ["pwsh", "-NoProfile", "-File", self.host_tools, "-Action", action]
@@ -184,9 +214,31 @@ class Driver:
 
     def host_shot(self, name):
         path = os.path.join(self.out, name + ".png")
-        say(self.host("shot", path).strip())
+        if self.host_agent:
+            code, body, headers = self.agent_get("/host/shot?name=" + urllib.parse.quote(name))
+            if code == 200 and body[:8] == b"\x89PNG\r\n\x1a\n":
+                with open(path, "wb") as f:
+                    f.write(body)
+                say(urllib.parse.unquote(headers.get("X-Host-Log", "") or "") or "host screenshot: %s.png" % name)
+            else:
+                say("host screenshot %s failed (status %d): %s" % (name, code, body[:200].decode("utf-8", "replace").strip()))
+        else:
+            say(self.host("shot", path).strip())
         if os.path.exists(path):
             self.shots.append(path)
+
+    def host_foreground(self):
+        """主機上現在最前面的視窗是誰、記事本在哪。讀不到的欄位是 None。"""
+        out = self.host("foreground")
+        fg = re.search(r"FOREGROUND pid=(\d+) name=(\S*)", out)
+        np_pid = re.search(r"NOTEPAD_PID (\d+)", out)
+        rect = re.search(r"NOTEPAD_RECT (-?\d+),(-?\d+),(-?\d+),(-?\d+)", out)
+        return {
+            "pid": int(fg.group(1)) if fg else None,
+            "name": fg.group(2) if fg else "",
+            "notepad": int(np_pid.group(1)) if np_pid else None,
+            "rect": tuple(int(x) for x in rect.groups()) if rect else None,
+        }
 
     def host_cursor(self):
         m = re.search(r"CURSOR (-?\d+),(-?\d+)", self.host("cursor"))
@@ -254,7 +306,7 @@ class Driver:
         return " ".join(bits)
 
     def connect(self, base, token, tag):
-        """回傳 True（看到「已連線」）、False（沒連上）。"""
+        """回傳 True（狀態標籤顯示 Connected）、False（沒連上）。"""
         say("---- connect attempt %s: %s ----" % (tag, base))
         self.launch(fresh=True)
         if not self.ui.refresh() or not self.ui.has("host_input"):
@@ -299,12 +351,12 @@ class Driver:
                 self.crash_log()
                 return False
             st = self.ui.text("status_text") or ""
-            if self.ui.has("session_view") and CONNECTED in st:
+            if self.ui.has("session_view") and is_connected(st):
                 say("CONNECT_SECONDS %.1f (tap to the status chip reading connected; includes polling delay)" % (time.time() - t_tap))
                 self.connected_how = "status chip text"
                 return True
             if ok and self.ui.source == "dumpsys" and self.ui.has("session_view") and not self.ui.has("overlay"):
-                # 讀不到文字時只能看版面：連線頁收起來、遮罩也收起來。這不算讀到「已連線」，要看截圖
+                # 讀不到文字時只能看版面：連線頁收起來、遮罩也收起來。這不算讀到 Connected，要看截圖
                 layout_hits += 1
                 if layout_hits >= 3:
                     say("status text unreadable; session page is up with no overlay for 3 polls")
@@ -403,6 +455,13 @@ class Driver:
             self.shot("rh-13-after-pointer")
             self.host_shot("rh-host-13-after-pointer")
 
+            # 點擊：先讓主機上別的視窗在最前面，把游標移到記事本上，手機點一下，看記事本有沒有變成最前面
+            try:
+                results["TAP_CLICK_ON_HOST"] = self.tap_check(l, t, r, b)
+            except Exception as e:  # noqa: BLE001
+                results["TAP_CLICK_ON_HOST"] = "unknown (%s)" % type(e).__name__
+            say(self.host("activate").strip())
+
         # 把鍵盤列收起來，截乾淨的直向和橫向
         self.ui.refresh()
         if self.ui.has("key_panel") and self.ui.has("keyboard_button"):
@@ -413,7 +472,7 @@ class Driver:
         self.shot("rh-15-session-landscape")
         ok = self.ui.refresh()
         say("after rotation: " + (self.state_line() if ok else "ui unreadable"))
-        results["STILL_CONNECTED_AFTER_ROTATION"] = CONNECTED in (self.ui.text("status_text") or "")
+        results["STILL_CONNECTED_AFTER_ROTATION"] = is_connected(self.ui.text("status_text"))
 
         # 橫向錄一小段真的連線畫面：一邊移動指標一邊打第二句
         try:
@@ -428,7 +487,7 @@ class Driver:
         nap(12)
         ok = self.ui.refresh()
         say("after holding: " + (self.state_line() if ok else "ui unreadable"))
-        results["STILL_CONNECTED_AT_END"] = CONNECTED in (self.ui.text("status_text") or "")
+        results["STILL_CONNECTED_AT_END"] = is_connected(self.ui.text("status_text"))
         self.shot("rh-17-session-end")
 
         # 中斷
@@ -442,6 +501,68 @@ class Driver:
             say("host status after disconnect:\n" + st.strip())
             results["HOST_SESSION_GONE_AFTER_DISCONNECT"] = bool(re.search(r"(?im)^\s*Sessions:\s*none", st))
         return results
+
+    def tap_check(self, l, t, r, b):
+        """手機上點一下（沒有移動的單指點擊＝在游標位置按左鍵），主機上的證據是最前面的視窗換成記事本。
+
+        回傳 True／False，或說明為什麼沒辦法判斷的字串。沒有把握的情況一律不算通過。
+        """
+        if not self.has_host():
+            return "not run (no host tools)"
+        say(self.host("unfocus").strip())
+        nap(1.0)
+        f0 = self.host_foreground()
+        say("host foreground before the tap: pid=%s name=%s (notepad pid=%s rect=%s)" % (f0["pid"], f0["name"], f0["notepad"], f0["rect"]))
+        if f0["pid"] is None or f0["notepad"] is None or f0["rect"] is None:
+            return "unknown (the host did not report its foreground window or Notepad's position)"
+        if f0["pid"] == f0["notepad"]:
+            return "not run (could not move focus away from Notepad first, so a click would prove nothing)"
+        nl, nt, nr, nb = f0["rect"]
+        nw, nh = nr - nl, nb - nt
+        if nw < 200 or nh < 150:
+            return "not run (Notepad's window is too small or minimised)"
+        # 目標放在記事本的文字區裡，避開標題列、功能表和右邊被檔案總管蓋住的那一條
+        tx, ty = nl + 0.40 * nw, nt + 0.62 * nh
+        box = (nl + 0.12 * nw, nt + 0.38 * nh, nl + 0.68 * nw, nt + 0.86 * nh)
+        cx, cy = (l + r) // 2, (t + b) // 2
+        max_x, max_y = min(0.42 * (r - l), 450), min(0.42 * (b - t), 600)
+        ratio = 1.3  # 手機上滑 1 px，主機游標大約移動幾 px；每滑一次就用實際量到的值修正
+        inside = False
+        for i in range(10):
+            cur = self.host_cursor()
+            if cur is None:
+                return "unknown (the host cursor position could not be read)"
+            if box[0] <= cur[0] <= box[2] and box[1] <= cur[1] <= box[3]:
+                inside = True
+                say("host cursor %s is over Notepad's text area after %d steering swipe(s)" % (cur, i))
+                break
+            sx = max(-max_x, min(max_x, (tx - cur[0]) / ratio))
+            sy = max(-max_y, min(max_y, (ty - cur[1]) / ratio))
+            dist = math.hypot(sx, sy)
+            if dist < 40:
+                # 太短的滑動會被當成點擊，最短也要滑 40 px
+                scale = 40 / max(dist, 0.001)
+                sx, sy, dist = sx * scale, sy * scale, 40
+            ms = int(max(300, min(2400, dist * 6)))
+            self.adb.shell("input swipe %d %d %d %d %d" % (cx - sx / 2, cy - sy / 2, cx + sx / 2, cy + sy / 2, ms))
+            nap(0.8)
+            new = self.host_cursor()
+            if new is not None:
+                moved = math.hypot(new[0] - cur[0], new[1] - cur[1])
+                if moved > 3:
+                    ratio = max(0.2, min(8.0, moved / dist))
+        if not inside:
+            return "not run (could not steer the host cursor onto Notepad in 10 swipes)"
+        self.adb.shell("input tap %d %d" % (cx, cy))
+        say("tap session_view (%d,%d)" % (cx, cy))
+        nap(1.5)
+        f1 = self.host_foreground()
+        say("host foreground after the tap: pid=%s name=%s" % (f1["pid"], f1["name"]))
+        self.shot("rh-13b-after-tap")
+        self.host_shot("rh-host-13b-after-tap")
+        if f1["pid"] is None:
+            return "unknown (the host did not report its foreground window after the tap)"
+        return f1["pid"] == f0["notepad"]
 
     def record_clip(self):
         remote = "/sdcard/rh-clip.mp4"
@@ -514,7 +635,9 @@ def main():
     ap.add_argument("--adb", required=True)
     ap.add_argument("--url-file", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--host-tools", default="")
+    ap.add_argument("--host-tools", default="", help="主機在同一台機器上：host-tools.ps1 的路徑")
+    ap.add_argument("--host-agent", default="", help="主機在通道另一頭：host_agent.py 的網址，例如 http://10.9.0.1:7460")
+    ap.add_argument("--alt-host", default="10.0.2.2", help="照網址連不上時改試的主機位址")
     ap.add_argument("--no-emit", action="store_true")
     args = ap.parse_args()
 
@@ -526,6 +649,9 @@ def main():
         return 2
     base, ip, port, token = m.group(1), m.group(2), m.group(3), m.group(4)
     SECRETS.append(token)
+    if not re.fullmatch(r"\d{1,3}(\.\d{1,3}){3}", args.alt_host or ""):
+        print("DRIVE_RESULT: --alt-host is not an IPv4 address")
+        return 2
 
     d = Driver(args)
     rc = 1
@@ -541,8 +667,8 @@ def main():
 
         connected = d.connect(base, token, "a")
         via = base
-        if not connected:
-            alt = "http://10.0.2.2:" + port
+        alt = "http://%s:%s" % (args.alt_host, port)
+        if not connected and alt != base:
             connected = d.connect(alt, token, "b")
             via = alt
         if not connected:
