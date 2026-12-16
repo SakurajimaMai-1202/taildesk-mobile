@@ -118,7 +118,41 @@ fn default_true() -> bool {
     true
 }
 
+/// `/api/status` 的 `platform` 欄位。不認得的值一律當 `Unknown`，行為跟沒設定一樣。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostPlatform {
+    #[default]
+    Unknown,
+    MacOs,
+    Windows,
+    Linux,
+}
+
+impl HostPlatform {
+    pub fn from_status(platform: &str) -> Self {
+        let p = platform.trim();
+        if p.eq_ignore_ascii_case("macos") {
+            Self::MacOs
+        } else if p.eq_ignore_ascii_case("windows") {
+            Self::Windows
+        } else if p.eq_ignore_ascii_case("linux") {
+            Self::Linux
+        } else {
+            Self::Unknown
+        }
+    }
+
+    /// 主機會不會處理 JSON `text` 訊息。Linux 主機忽略它，只能改送按鍵事件。
+    pub fn handles_text_message(self) -> bool {
+        !matches!(self, Self::Linux)
+    }
+}
+
 impl StatusResponse {
+    pub fn host_platform(&self) -> HostPlatform {
+        HostPlatform::from_status(&self.platform)
+    }
+
     pub fn supports_hevc(&self) -> bool {
         self.codecs
             .iter()
@@ -281,13 +315,44 @@ impl SessionErrorKind {
             Self::ReverseControlConflict | Self::RateOrSessionLimit => {
                 ErrorAction::ShowBusyManualRetry
             }
-            Self::TransientServerOrNet => {
-                let base = 500u64.saturating_mul(1u64 << attempt.min(6)).min(30_000);
-                let cooldown_ms = if is_direct_mode { base.max(2_000) } else { base };
-                ErrorAction::BackoffReconnect { cooldown_ms }
-            }
+            Self::TransientServerOrNet => ErrorAction::BackoffReconnect {
+                cooldown_ms: crate::reconnect::backoff_delay_ms(attempt, is_direct_mode),
+            },
             Self::VideoStalled => ErrorAction::RequestKeyframeInPlace,
             Self::HevcDecodeUnsupported => ErrorAction::FallbackToH264Reconnect,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_platform_comes_from_the_status_field() {
+        assert_eq!(HostPlatform::from_status("macos"), HostPlatform::MacOs);
+        assert_eq!(HostPlatform::from_status("Windows"), HostPlatform::Windows);
+        assert_eq!(HostPlatform::from_status(" linux "), HostPlatform::Linux);
+        assert_eq!(HostPlatform::from_status("freebsd"), HostPlatform::Unknown);
+        assert_eq!(HostPlatform::from_status(""), HostPlatform::Unknown);
+
+        assert!(HostPlatform::Unknown.handles_text_message());
+        assert!(HostPlatform::MacOs.handles_text_message());
+        assert!(HostPlatform::Windows.handles_text_message());
+        assert!(!HostPlatform::Linux.handles_text_message());
+    }
+
+    #[test]
+    fn transient_errors_keep_the_existing_backoff() {
+        let cooldown = |attempt, direct| match SessionErrorKind::TransientServerOrNet
+            .decide_action(attempt, direct)
+        {
+            ErrorAction::BackoffReconnect { cooldown_ms } => cooldown_ms,
+            other => panic!("unexpected action {other:?}"),
+        };
+        assert_eq!(cooldown(0, false), 500);
+        assert_eq!(cooldown(3, false), 4_000);
+        assert_eq!(cooldown(20, false), 30_000);
+        assert_eq!(cooldown(0, true), 2_000);
     }
 }
