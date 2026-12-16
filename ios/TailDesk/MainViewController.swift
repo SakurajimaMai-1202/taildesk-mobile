@@ -103,6 +103,8 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         super.viewDidLayoutSubviews()
         // 連線頁內容比畫面短時往下放一點，視覺重心落在畫面中上，不貼著頂端
         guard let top = connectTopConstraint, let content = connectContent else { return }
+        // 這個時間點子層還沒排過，先排一次才量得到捲動區和內容的高度
+        connectContainer.layoutIfNeeded()
         let free: CGFloat = connectScroll.bounds.height - content.bounds.height
             - connectScroll.adjustedContentInset.top - connectScroll.adjustedContentInset.bottom
         let wanted: CGFloat = max(40, (free * 0.36).rounded())
@@ -345,7 +347,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         canvas.translatesAutoresizingMaskIntoConstraints = false
 
         // 連線中／重新連線中的卡片，蓋在遠端畫面上
-        overlay.backgroundColor = Theme.Color.bg.withAlphaComponent(0.72)
+        overlay.backgroundColor = Theme.Color.bg.withAlphaComponent(0.86)
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.isHidden = true
         overlay.alpha = 0

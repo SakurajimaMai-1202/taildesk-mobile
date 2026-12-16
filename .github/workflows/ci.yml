@@ -259,9 +259,13 @@ jobs:
           sleep 8
           # 轉向有沒有生效印出來對照（橫向時 cur 的寬會大於高）
           "$adb" shell dumpsys window displays | grep -E -o 'cur=[0-9]+x[0-9]+' | head -1 || true
+          # 先啟動一次讓畫面轉完，再用同一個狀態截（MainActivity 的 onNewIntent 會重套狀態）
           "$adb" shell am force-stop $pkg
+          "$adb" shell am start -W -n $act --es demo session > /dev/null
+          sleep 8
           shot session android-land-session.png
-          "$adb" shell am force-stop $pkg
+          "$adb" shell am start -W -n $act --es demo keys > /dev/null
+          sleep 8
           shot keys android-land-keys.png
           "$adb" shell cmd window user-rotation lock 0 || true
           "$adb" shell settings put system user_rotation 0
