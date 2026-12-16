@@ -195,11 +195,19 @@ jobs:
               exit 1
             fi
           }
+          anim() {
+            # $1 = 0 關掉系統動畫（截圖要的是停下來的畫面），1 開回來（量幀時間要的是有動畫的）
+            for k in window_animation_scale transition_animation_scale animator_duration_scale; do
+              "$adb" shell settings put global $k "$1"
+            done
+          }
           shot() {
             # $1 = demo 狀態（空字串是一般啟動），$2 = 檔名
-            if [ -n "$1" ]; then "$adb" shell am start -n $act --es demo "$1" > /dev/null; else "$adb" shell am start -n $act > /dev/null; fi
-            sleep 4
+            if [ -n "$1" ]; then "$adb" shell am start -W -n $act --es demo "$1" > /dev/null; else "$adb" shell am start -W -n $act > /dev/null; fi
+            sleep 6
             alive "$2"
+            # 截圖當下三個會淡入的區塊各自是顯示（V）還是隱藏（G），對照截圖用
+            "$adb" shell dumpsys activity top | grep -E 'app:id/(top_bar|overlay|key_panel|connect_page|settings_page)\}' | sed -E 's/^ +//' | cut -c1-110 || true
             "$adb" exec-out screencap -p > "$2"
             echo "-----BEGIN SHOT $2-----"
             base64 < "$2" | fold -w 76
@@ -217,15 +225,17 @@ jobs:
           sleep 6
           alive first-launch
           "$adb" shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' || true
+          anim 0
           shot "" android-connect.png
           for state in error connecting reconnecting unstable session keys settings; do
             "$adb" shell am force-stop $pkg
             shot "$state" "android-$state.png"
           done
           # 幀時間：在示範模式的按鍵列畫面上滑按鍵列、拖游標、點一下，再讀 gfxinfo
+          anim 1
           "$adb" shell am force-stop $pkg
-          "$adb" shell am start -n $act --es demo keys > /dev/null
-          sleep 4
+          "$adb" shell am start -W -n $act --es demo keys > /dev/null
+          sleep 6
           "$adb" shell dumpsys gfxinfo $pkg reset > /dev/null
           for y in 1950 2050 2150 2250; do
             "$adb" shell input swipe 900 $y 200 $y 300
@@ -244,12 +254,14 @@ jobs:
           # 橫向兩張
           "$adb" shell settings put system accelerometer_rotation 0
           "$adb" shell settings put system user_rotation 1
-          sleep 3
+          anim 0
+          sleep 8
           "$adb" shell am force-stop $pkg
           shot session android-land-session.png
           "$adb" shell am force-stop $pkg
           shot keys android-land-keys.png
           "$adb" shell settings put system user_rotation 0
+          anim 1
           "$adb" logcat -d -t 600 > logcat.txt || true
           grep -E 'FATAL|AndroidRuntime|UnsatisfiedLinkError' logcat.txt || echo "LOGCAT_NO_FATAL"
           ls -l android-*.png

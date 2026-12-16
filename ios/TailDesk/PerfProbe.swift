@@ -101,7 +101,7 @@ enum PerfProbe {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak host] in
                 host?.perfProbeScrollKeys(toEnd: index % 2 == 0, duration: leg - 0.1)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay + 0.4) { [weak host] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + (delay + 0.4)) { [weak host] in
                 host?.perfProbePulse()
             }
         }
