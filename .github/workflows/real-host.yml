@@ -1,0 +1,112 @@
+# 試著在 GitHub 的代管機器上跑一台真的 TailRemote 主機，再從這個專案的程式連上去。
+#
+# 平常不會跑：只有在 Actions 頁面手動執行，或提交訊息裡有 [ci host] 才跑
+# （macOS 那一項計費倍率高，另外要 [ci host-mac]）。
+# 主機程式是從 TailRemote 官方 Release 下載的原樣檔案，下載後先對過官方公布的 SHA-256 才用；
+# 這裡不改它、不把它放進這個專案。連線用的 token 只存在那台拋棄式機器上，紀錄裡一律遮掉。
+name: real-host
+
+on:
+  push:
+    branches-ignore:
+      - main
+    paths:
+      - ".github/workflows/real-host.yml"
+      - "tools/realhost/**"
+      - "tools/desktop-smoke/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-host-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  TAILREMOTE_VERSION: v2.1.0
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  windows:
+    name: Windows 主機
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ci host]')
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下載、啟動主機、找出連線網址
+        shell: pwsh
+        run: ./tools/realhost/probe-windows.ps1 -Version $env:TAILREMOTE_VERSION -Phase host
+      - name: 對外位址（看兩台雲端機器之間能不能直接通）
+        shell: pwsh
+        run: python tools/realhost/stun_check.py
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: realhost-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 建 desktop-smoke
+        shell: pwsh
+        env:
+          AWS_LC_SYS_PREBUILT_NASM: "1"
+        run: |
+          rustc --version
+          cargo build -p desktop-smoke 2>&1 | Select-Object -Last 25
+          Test-Path target\debug\desktop-smoke.exe
+      - name: 用 desktop-smoke 連這台主機
+        shell: pwsh
+        run: ./tools/realhost/probe-windows.ps1 -Version $env:TAILREMOTE_VERSION -Phase smoke
+      - name: Android 模擬器在這台機器上有沒有硬體加速
+        shell: pwsh
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          # 不接受任何授權條款：輸入接到空的，遇到要按同意的地方會直接失敗
+          $sdk = $env:ANDROID_HOME
+          $mgr = Join-Path $sdk 'cmdline-tools\latest\bin\sdkmanager.bat'
+          if (-not (Test-Path (Join-Path $sdk 'emulator\emulator.exe'))) {
+            cmd /c "`"$mgr`" --install emulator < NUL" 2>&1 | Select-Object -Last 5
+          }
+          $emu = Join-Path $sdk 'emulator\emulator.exe'
+          if (Test-Path $emu) { & $emu -accel-check 2>&1 | Select-Object -Last 8 } else { Write-Host 'emulator is not installed' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-host-windows
+          path: ${{ runner.temp }}/realhost/out/
+          retention-days: 3
+          if-no-files-found: ignore
+
+  linux:
+    name: Linux 主機（看缺什麼）
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ci host]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: 對外位址
+        run: python3 tools/realhost/stun_check.py
+      - name: 裝進 archlinux 容器，問主機需要什麼
+        run: bash tools/realhost/probe-linux.sh "$TAILREMOTE_VERSION"
+
+  macos:
+    name: macOS 主機（看跑不跑得起來）
+    if: contains(github.event.head_commit.message, '[ci host-mac]')
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下載、啟動主機、看狀態
+        run: bash tools/realhost/probe-macos.sh "$TAILREMOTE_VERSION"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-host-macos
+          path: ${{ runner.temp }}/realhost/out/
+          retention-days: 3
+          if-no-files-found: ignore

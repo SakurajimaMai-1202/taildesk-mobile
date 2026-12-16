@@ -20,6 +20,8 @@ on:
       - "docs/**"
       - "tools/showcase/**"
       - "LICENSE"
+      - ".github/workflows/real-host.yml"
+      - "tools/realhost/**"
   workflow_dispatch:
 
 permissions:

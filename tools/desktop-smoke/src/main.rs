@@ -55,12 +55,32 @@ fn exit_code(keyframes: usize, engine_error: bool, connection_lost: bool) -> u8 
     }
 }
 
+/// 觀察幾秒：預設 8，TAILDESK_SMOKE_SECS 可以改成 1 到 120
+fn observe_secs(raw: Option<&str>) -> u64 {
+    raw.and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| (1..=120).contains(v))
+        .unwrap_or(8)
+}
+
 struct SmokeCallbacks {
     tx: mpsc::Sender<SmokeEvent>,
+    /// 設了 TAILDESK_DUMP_ANNEXB 才有：從第一張關鍵幀開始，把收到的 Annex B 原樣接著寫進這個檔
+    dump: Option<std::fs::File>,
+    dump_started: bool,
 }
 
 impl SessionCallbacks for SmokeCallbacks {
     fn on_video_frame(&mut self, annexb: &[u8], au: &ParsedAccessUnit<'_>, _pts: u64) {
+        if let Some(f) = self.dump.as_mut() {
+            // 解碼器要從關鍵幀開始才解得出畫面，之前的差異幀不寫
+            if au.is_keyframe {
+                self.dump_started = true;
+            }
+            if self.dump_started {
+                use std::io::Write;
+                let _ = f.write_all(annexb);
+            }
+        }
         if au.is_keyframe {
             let _ = self.tx.send(SmokeEvent::Keyframe {
                 codec: format!("{:?}", au.codec),
@@ -92,6 +112,9 @@ impl SessionCallbacks for SmokeCallbacks {
 
 /// 用法：
 /// cargo run -p desktop-smoke -- <url> [normal|hold-video-ready|two-moves|kill-held-input]
+///
+/// 環境變數：TAILDESK_DUMP_ANNEXB=<檔案> 把收到的影像原樣存下來（可以用 ffmpeg 解成圖）；
+/// TAILDESK_SMOKE_SECS=<秒> 改觀察時間。
 ///
 /// 結束碼：0 至少收到一張關鍵幀；1 連線前的步驟失敗；2 引擎錯誤；3 沒有關鍵幀；4 連線中斷。
 /// `kill-held-input` 是故意硬結束的，固定回 0。
@@ -211,7 +234,17 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     println!("[M0] Got Answer! sessionID={}", offer_resp.session_id);
 
     let (ev_tx, ev_rx) = mpsc::channel();
-    let handle = prepared.start_with_answer(&offer_resp.sdp, SmokeCallbacks { tx: ev_tx })?;
+    let dump = match env::var("TAILDESK_DUMP_ANNEXB") {
+        Ok(path) if !path.is_empty() => {
+            println!("[M0] Dumping received video (Annex B, from the first keyframe) to {path}");
+            Some(std::fs::File::create(&path)?)
+        }
+        _ => None,
+    };
+    let handle = prepared.start_with_answer(
+        &offer_resp.sdp,
+        SmokeCallbacks { tx: ev_tx, dump, dump_started: false },
+    )?;
 
     let start = Instant::now();
     let mut keyframe_count = 0usize;
@@ -219,7 +252,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut engine_error = false;
     let mut connection_lost = false;
 
-    while start.elapsed() < Duration::from_secs(8) {
+    let observe = observe_secs(env::var("TAILDESK_SMOKE_SECS").ok().as_deref());
+    while start.elapsed() < Duration::from_secs(observe) {
         if let Ok(ev) = ev_rx.recv_timeout(Duration::from_millis(200)) {
             match ev {
                 SmokeEvent::Connected => println!("[+{:?}] DTLS/ICE Connected!", start.elapsed()),
@@ -330,5 +364,15 @@ mod tests {
         assert_eq!(resolve_mode("two-moves"), ("two-moves", false));
         assert_eq!(resolve_mode("normal"), ("normal", false));
         assert_eq!(resolve_mode("kill-held-input"), ("kill-held-input", false));
+    }
+
+    #[test]
+    fn observe_time_defaults_to_eight_and_stays_in_range() {
+        assert_eq!(observe_secs(None), 8);
+        assert_eq!(observe_secs(Some("20")), 20);
+        assert_eq!(observe_secs(Some(" 3 ")), 3);
+        assert_eq!(observe_secs(Some("0")), 8);
+        assert_eq!(observe_secs(Some("9999")), 8);
+        assert_eq!(observe_secs(Some("abc")), 8);
     }
 }
