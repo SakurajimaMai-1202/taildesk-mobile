@@ -5,37 +5,46 @@ TailRemote v2.1.0 主機的手機用戶端。核心用 Rust 寫，Android（Kotl
 
 ## 展示
 
-![TailDesk：Android 連線頁、iOS 特殊鍵列、Android 遠端畫面的模擬器截圖](docs/showcase/hero.png)
+![TailDesk：iPhone 模擬器橫放和直放時看到的遠端 Mac 桌面，旁邊是主機自己的螢幕](docs/showcase/hero.png)
 
-**下面每一張手機畫面都是模擬器上的真截圖**，在 GitHub Actions 的機器上由模擬器自己的截圖指令存下來，內容沒有修過；
-圖上的外框、底色和說明文字是用 `tools/showcase/make_gallery.py` 排上去的。
-**這個專案還沒有對真的主機連過線，也沒有在實體手機上跑過。** 所以遠端畫面那幾張用的是 App 內建的示範模式：
-畫面上的測試圖樣是 App 自己在本機畫的，不經過網路、不送出任何輸入，圖樣上也寫著「示範畫面：沒有連到主機」。
-連線中、重新連線中、連線不穩這幾個狀態，也是示範模式直接切出來給人看版面的，不是真的連線過程。
+**下面每一張手機畫面都是模擬器上的真截圖**，在 GitHub Actions 的機器上由模擬器自己的截圖指令存下來，內容沒有修過
+（橫放那張存下來是直的，轉正了）；圖上的外框、底色和說明文字是用 `tools/showcase/make_gallery.py` 排上去的。
+
+### 連上真的主機
+
+![iOS 模擬器裡的 TailDesk 連上 TailRemote v2.1.0：遠端桌面、從手機打的字、特殊鍵列，右邊是主機自己的螢幕](docs/showcase/real-session.png)
+
+iOS 模擬器裡的 TailDesk 用 Direct 模式連上 TailRemote v2.1.0 主機，兩邊跑在同一台 GitHub Actions 的雲端 Mac 上（提交 `4298e48`，`.github/workflows/real-host.yml`）。
+手機上看到的是那台 Mac 的桌面；從手機送出的一行字出現在主機開著的文件裡，右邊那張是同一時間在主機上截的。
+桌面上的文件視窗和桌布是測試腳本開的、設的。這只驗了同一台機器上的 Direct 模式：
+**Android 還沒有連上真主機**（雲端的 Windows 機器給不了 Android 模擬器硬體加速，見下面「檢查過什麼」），
+Tailscale Serve 模式、兩台機器之間真正的網路、實體手機，都還沒有試過。
 
 ### Android
 
 ![Android 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/android-screens.png)
 
-Android 14（API 34，x86_64）模擬器，提交 `0ca23d8` 的 debug APK。
+Android 14（API 34，x86_64）模擬器，提交 `4298e48` 的 debug APK。
+角落標「示範畫面」的幾張是 App 內建的示範模式：測試圖樣是 App 自己在本機畫的，不經過網路、不送出任何輸入。
+連線中、重新連線中、連線不穩這幾個狀態，也是示範模式直接切出來給人看版面的，不是真的連線過程。
 
 ### iOS
 
 ![iOS 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/ios-screens.png)
 
-iPhone 模擬器（Xcode 16.4），提交 `0ca23d8` 的不簽章建置。
+iPhone 模擬器（Xcode 16.4），提交 `4298e48` 的不簽章建置。這一組一樣是示範模式；連上真主機的畫面在上面那一節。
 
 ### 橫放
 
-![Android 橫放時的遠端畫面（示範模式）](docs/showcase/landscape.png)
+![iPhone 橫放時的遠端 Mac 桌面（連上真主機截的）](docs/showcase/landscape.png)
 
-這一張是前一輪（提交 `640b2c0`）截的，那之後 Android 的程式沒有再改。模擬器的轉向指令不是每次都生效，所以橫放只有這一張；iOS 的橫放沒有截過。
+和上面同一次連線，連上之後把手機轉橫。Android 的橫放這一輪模擬器沒有轉過去，所以沒有放。
 
 ### 輪播
 
 ![同一批截圖的輪播](docs/showcase/tour.gif)
 
-這是把上面的**靜止截圖**一張一張接起來的輪播，**不是錄影**，轉場和手勢的動畫在這裡看不到。
+這是把示範模式的**靜止截圖**一張一張接起來的輪播，**不是錄影**，轉場和手勢的動畫在這裡看不到。
 
 ### 流暢度（模擬器上粗量）
 
@@ -64,7 +73,7 @@ iPhone 模擬器（Xcode 16.4），提交 `0ca23d8` 的不簽章建置。
 | `android/` | Android App 的原始碼和 Gradle 設定檔（`*.gradle.kts`；沒有 Gradle wrapper）。見 [android/README.md](android/README.md) |
 | `ios/` | iOS App 的原始碼和 XcodeGen 的專案描述 `project.yml`（沒有 `.xcodeproj`，要用 XcodeGen 產生）。見 [ios/README.md](ios/README.md) |
 
-兩個平台的 App 都在 GitHub Actions 上建置過（見下面「雲端建置」），沒有在實體裝置上跑過，也沒有對主機連過線。
+兩個平台的 App 都在 GitHub Actions 上建置過（見下面「雲端建置」），沒有在實體裝置上跑過。對真主機連過線的只有 iOS 模擬器和 `desktop-smoke`（見下面「檢查過什麼」）。
 
 `tr-ffi` 同時產生動態函式庫和靜態函式庫（`crate-type = ["cdylib", "staticlib"]`）：Android 用 `libtr_ffi.so`；
 iOS 的輸出目錄裡 `libtr_ffi.dylib` 和 `libtr_ffi.a` 會並排，所以 `ios/project.yml` 用完整路徑連結 `.a`，不用 `-ltr_ffi`。
@@ -109,6 +118,7 @@ tr-ffi → tr-rtc → str0m 0.26.0 → str0m-rust-crypto 0.7.0 → dimpl 0.9.0�
 | Android | Linux | 用 NDK 建 `libtr_ffi.so`（arm64-v8a、x86_64），Gradle 跑單元測試、組 debug APK | 每次推送 |
 | Android 模擬器截圖 | Linux | 把 APK 裝進模擬器，用示範參數截每個畫面，粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci shot]` |
 | iOS | macOS | XcodeGen 產生專案、跑單元測試、建 Rust 靜態函式庫、建模擬器用的 App（不簽章）、用示範參數截每個畫面、粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci ios]` |
+| 連真主機（`real-host.yml`） | Windows、macOS | 下載 TailRemote v2.1.0 主機在同一台機器上跑起來，用 `desktop-smoke` 或模擬器裡的 App 以 Direct 模式連上去、截圖 | 非 main 分支上動到這個 workflow、`tools/realhost/` 或 `tools/desktop-smoke/` 的推送，再看提交訊息裡的 `[ci host]`、`[ci host-ios]`、`[ci host-android]`；也可以手動執行 |
 
 只改文件（`*.md`、`docs/`、`tools/showcase/`、`LICENSE`）的推送不會觸發；提交訊息含 `[skip ci]` 也不會。
 macOS 的機器計費倍率比 Linux 高，所以 iOS 那一項不是每次都跑。
@@ -140,9 +150,18 @@ Android 那一項不把 Gradle wrapper 放進版本庫：它用機器上的 Grad
 - 兩邊的模擬器：用示範參數把連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定八個畫面各開一次，每次行程都還在，Android 的 logcat 裡沒有 FATAL。
   這只確認畫面出得來，**沒有人在畫面上實際操作過手勢和按鍵**（Android 量幀時間時用指令滑過幾下）。
 
+對真主機連過線（GitHub Actions，2026-12-16，`.github/workflows/real-host.yml`；主機是上游發行頁的 TailRemote v2.1.0 執行檔，下載後對過官方公布的 SHA-256）：
+
+- `desktop-smoke` 對 Windows 機器上的主機（提交 `c41fe0f`）：Direct 模式連上，收到第一張 H.264 關鍵幀（180145 位元組，紀錄裡讀到的）。
+- iOS 模擬器對同一台 macOS 機器上的主機（提交 `00b1b8a` 和 `4298e48` 兩輪）：不帶權杖的 `GET /api/status` 回 401；App 約半秒內從「連線中」變成「已連線」；
+  截圖裡看得到主機的桌面；App 送出的 26 個字出現在主機的文件裡（主機自己的螢幕截圖裡看得到）；主機的狀態顯示一個 direct 工作階段、1024x768、16 fps（第二輪）。
+  為了讓主機在沒有人的機器上能擷取畫面和送出輸入，腳本直接改了那台一次性機器的隱私權資料庫（螢幕錄製、輔助使用），自己的 Mac 上要照 TailRemote 的說明手動授權。
+
 沒檢查過：
 
-- **沒有對真的主機連過線。** `desktop-smoke` 和兩個 App 都沒有對 TailRemote 主機跑過，所以訊號交換、WebRTC 連線、影像解碼、輸入送達，全部沒有實測。
+- **Android App 沒有對真的主機連過線。** 試過在雲端的 Windows 機器上同時跑主機和 Android 模擬器：那台機器給不了模擬器硬體加速（WHPX 建不起虛擬機），模擬器開不了機，所以 Android 這一邊的解碼、觸控、鍵盤對真主機都沒有實測。
+- 對真主機只驗過 Direct 模式、主機和用戶端在同一台機器上的情況。Tailscale Serve（https）模式、兩台機器之間真正的網路、延遲和掉幀，都沒有試過。
+- iOS 對真主機：連線、看到畫面、送一行字、開特殊鍵列、轉橫是腳本用啟動參數觸發的，**沒有人用手指在畫面上操作過**；觸控移動游標、點擊、捲動、特殊鍵有沒有送到主機，都沒有驗。
 - 沒有在實體裝置上跑過。模擬器上只確認了 App 開得起來、各個畫面出得來；轉場、手勢回饋、觸覺回饋順不順，沒有人實際用過。
 - iOS：沒有對實機的編譯目標（`aarch64-apple-ios`）建置過，沒有簽章過。連結設定裡的 `-lresolv` 可能是多的（見 `ios/README.md`）。
 - Android：`libtr_ffi.so` 是否符合 16 KB 分頁的對齊要求沒有檢查過；release 版和簽章沒有做過。

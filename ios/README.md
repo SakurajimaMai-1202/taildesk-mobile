@@ -3,7 +3,7 @@
 `taildesk-mobile` 的 iOS 這一層：UIKit 寫的 App（連線頁、工作階段頁、設定），Rust 核心（`crates/tr-ffi`）經由 C 介面
 `include/taildesk_ffi.h` 連結進來。
 
-**現況：在雲端的模擬器上建置、啟動過；沒有簽章、沒有上過實機、沒有對任何主機連過線。**
+**現況：在雲端的模擬器上建置、啟動過，也在模擬器裡對真的 TailRemote v2.1.0 主機用 Direct 模式連過線（同一台雲端 Mac，細節在最上層 README 的「檢查過什麼」）；沒有簽章、沒有上過實機。**
 GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪，Xcode 16.4、XcodeGen 2.49.0）上：
 `project.yml` 產生得出專案，`TailDeskTests` 的 27 個測試通過，`tr-ffi` 對 `aarch64-apple-ios-sim` 建出靜態函式庫，
 `TailDesk` 對模擬器建置並連結成功（`CODE_SIGNING_ALLOWED=NO`），App 在 iPhone 模擬器上啟動、15 秒後行程還在。

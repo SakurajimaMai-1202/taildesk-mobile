@@ -5,7 +5,10 @@ Protocol wire formats, HTTP signaling headers, and host behavioral constraints w
 TailRemote v2.1.0 source documentation; this codebase is NOT a clean-room reimplementation.
 
 The checks recorded in this repository are unit tests, a loopback smoke tool, and emulator and
-simulator launches. None of them ran a session against a live TailRemote host.
+simulator launches, plus two sessions against a live TailRemote v2.1.0 host run from the upstream
+release binaries on a CI machine in Direct mode: the command-line smoke tool against a Windows host,
+and the iOS app in a simulator against a macOS host on the same machine. The Android app has not
+run a session against a live host.
 
 ## License of this project
 
