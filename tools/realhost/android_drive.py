@@ -224,6 +224,7 @@ class Driver:
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.shots = []
         self.connected_how = ""
+        self.touch_log_seen = 0
         os.makedirs(self.out, exist_ok=True)
 
     # ---- 主機那一側 ----
@@ -286,6 +287,84 @@ class Driver:
     def host_cursor(self):
         m = re.search(r"CURSOR (-?\d+),(-?\d+)", self.host("cursor"))
         return (int(m.group(1)), int(m.group(2))) if m else None
+
+    def host_probe(self, label=""):
+        """主機游標位置（GetCursorPos）和最前面的程式。回傳 ((x, y) 或 None, 程式名)。"""
+        out = self.host("probe")
+        line = ""
+        for l in out.splitlines():
+            if l.startswith("PROBE"):
+                line = l.strip()
+        say("host probe %s: %s" % (label, line or out.strip()[-200:]))
+        m = re.search(r"pos=(-?\d+),(-?\d+)", line)
+        fg = re.search(r"foreground=(\S*)", line)
+        return ((int(m.group(1)), int(m.group(2))) if m else None, fg.group(1) if fg else "")
+
+    def touch_log(self, label):
+        """App 自己的除錯記錄（只有座標、次數和狀態）。每次只印新的幾行。"""
+        out = self.adb.run("logcat", "-d", "-v", "time", "-s", "TailDesk:D", timeout=30)
+        lines = [l for l in out.splitlines() if "TailDesk" in l]
+        fresh = lines[self.touch_log_seen:]
+        self.touch_log_seen = len(lines)
+        say("-----BEGIN TOUCH LOG %s (%d new lines)-----" % (label, len(fresh)))
+        for l in fresh[-60:]:
+            say(l[:300])
+        say("-----END TOUCH LOG-----")
+
+    def swipe_check(self, label, dx=280, dy=130, ms=1200):
+        """在遠端畫面上慢慢滑一下，回傳主機游標前後的位置。"""
+        self.ui.refresh()
+        if not self.ui.has("session_view"):
+            say("swipe %s skipped: %s" % (label, self.state_line()))
+            return None, None
+        l, t, r, b = self.ui.bounds("session_view")
+        cx, cy = (l + r) // 2, (t + b) // 2
+        p0, _ = self.host_probe(label + " before")
+        c0 = self.host_cursor()
+        self.adb.shell("input swipe %d %d %d %d %d" % (cx - dx // 2, cy - dy // 2, cx + dx // 2, cy + dy // 2, ms))
+        nap(1.5)
+        p1, _ = self.host_probe(label + " after")
+        c1 = self.host_cursor()
+        say("swipe %s: session_view=%s host cursor (probe) %s -> %s, (forms) %s -> %s" % (label, (l, t, r, b), p0, p1, c0, c1))
+        self.touch_log(label)
+        return p0, p1
+
+    def start_check(self):
+        """把游標推到左下角（開始按鈕），點一下，看主機最前面的程式有沒有換成開始功能表。"""
+        self.ui.refresh()
+        if not self.ui.has("session_view"):
+            return "not run (session view not found)"
+        l, t, r, b = self.ui.bounds("session_view")
+        cx, cy = (l + r) // 2, (t + b) // 2
+        mx, my = min(0.40 * (r - l), 420), min(0.40 * (b - t), 520)
+        pos = None
+        for _ in range(6):
+            self.adb.shell("input swipe %d %d %d %d 900" % (cx + mx / 2, cy - my / 2, cx - mx / 2, cy + my / 2))
+            nap(0.7)
+            pos, _fg = self.host_probe("steer to Start")
+            if pos is not None and pos[0] <= 30 and pos[1] >= 680:
+                break
+        if pos is None:
+            return "unknown (the host cursor position could not be read)"
+        if not (pos[0] <= 30 and pos[1] >= 680):
+            return "not run (could not steer the host cursor to the Start button, it is at %s)" % (pos,)
+        _p, fg0 = self.host_probe("before Start tap")
+        self.adb.shell("input tap %d %d" % (cx, cy))
+        nap(2.0)
+        _p, fg1 = self.host_probe("after Start tap")
+        self.shot("rh-13c-start-open")
+        self.host_shot("rh-host-13c-start-open")
+        self.touch_log("start tap")
+        opened = bool(re.search(r"(?i)SearchApp|SearchHost|StartMenuExperienceHost|ShellExperienceHost", fg1)) and fg1 != fg0
+        # 收起來：游標移回畫面中間再點一下
+        for _ in range(2):
+            self.adb.shell("input swipe %d %d %d %d 900" % (cx - mx / 2, cy + my / 2, cx + mx / 2, cy - my / 2))
+            nap(0.6)
+        self.adb.shell("input tap %d %d" % (cx, cy))
+        nap(1.5)
+        _p, fg2 = self.host_probe("after closing Start")
+        say("Start check: foreground %s -> %s -> %s" % (fg0, fg1, fg2))
+        return opened
 
     def host_notepad_text(self):
         out = self.host("notepad-text")
@@ -526,6 +605,12 @@ class Driver:
         say("host status while connected:\n" + st.strip())
         results["HOST_LISTS_SESSION"] = bool(re.search(r"(?im)^\s*Sessions:\s*(?!none)\S", st))
 
+        # 指標（打字之前）：先滑一下，看主機游標有沒有跟著動
+        p0, p1 = self.swipe_check("before typing")
+        results["POINTER_MOVED_BEFORE_TYPING"] = (p0 != p1) if (p0 and p1) else "unknown"
+        self.shot("rh-10b-after-first-swipe")
+        self.host_shot("rh-host-10b-after-first-swipe")
+
         # 打字：主機那邊先把記事本叫到最前面，手機開鍵盤列、打字、送出
         say(self.host("activate").strip())
         before = self.host_notepad_text()
@@ -557,17 +642,18 @@ class Driver:
             say("key panel not found: " + self.state_line())
             results["TYPED_TEXT_ON_HOST"] = "not run (key panel not found)"
 
+        # 先把鍵盤列收起來，再試指標
+        self.ui.refresh()
+        if self.ui.has("key_panel") and self.ui.has("keyboard_button"):
+            self.tap("keyboard_button")
+            nap(1.2)
+
         # 指標：在遠端畫面上滑一下，看主機的游標有沒有動
         self.ui.refresh()
         if self.ui.has("session_view"):
             l, t, r, b = self.ui.bounds("session_view")
-            cx, cy = (l + r) // 2, (t + b) // 2
-            c0 = self.host_cursor()
-            self.adb.shell("input swipe %d %d %d %d 700" % (cx - 120, cy - 40, cx + 160, cy + 90))
-            nap(1.5)
-            c1 = self.host_cursor()
-            say("host cursor before %s after %s" % (c0, c1))
-            results["POINTER_MOVED_ON_HOST"] = (c0 != c1) if (c0 and c1) else "unknown"
+            p0, p1 = self.swipe_check("after typing", dx=-260, dy=120)
+            results["POINTER_MOVED_ON_HOST"] = (p0 != p1) if (p0 and p1) else "unknown"
             self.shot("rh-13-after-pointer")
             self.host_shot("rh-host-13-after-pointer")
 
@@ -576,7 +662,14 @@ class Driver:
                 results["TAP_CLICK_ON_HOST"] = self.tap_check(l, t, r, b)
             except Exception as e:  # noqa: BLE001
                 results["TAP_CLICK_ON_HOST"] = "unknown (%s)" % type(e).__name__
+            self.touch_log("tap check")
+            # 點擊（第二種證據）：點開始按鈕，看開始功能表有沒有開
+            try:
+                results["TAP_OPENED_START_MENU"] = self.start_check()
+            except Exception as e:  # noqa: BLE001
+                results["TAP_OPENED_START_MENU"] = "unknown (%s)" % type(e).__name__
             say(self.host("activate").strip())
+            nap(1.0)
 
         # 把鍵盤列收起來，截乾淨的直向和橫向
         self.ui.refresh()
@@ -777,6 +870,8 @@ def main():
         d.adb.shell("settings put global animator_duration_scale 0")
         d.set_rotation(False)
         d.adb.run("logcat", "-c")
+        d.adb.shell("setprop log.tag.TailDesk DEBUG")
+        say("debug log switch: " + d.adb.shell("getprop log.tag.TailDesk").strip())
         say("host address the phone will use: %s (token: %d characters, not shown)" % (base, len(token)))
         say("emulator can reach the host port: " + d.adb.shell(
             "toybox nc -w 3 %s %s < /dev/null > /dev/null 2>&1; echo nc-exit=$?" % (ip, port), timeout=15).strip()[:200])

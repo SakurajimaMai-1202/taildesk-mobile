@@ -135,7 +135,7 @@ if ($Phase -eq 'smoke') {
     Say (Clip $r2 30000)
     Remove-Item Env:TAILDESK_SMOKE_HOOK -ErrorAction SilentlyContinue
     if ($r2 -match 'pointer-check steps finished') { Write-Host 'POINTER_CHECK: all steps were sent' } else { Write-Host 'POINTER_CHECK: did not finish' }
-    foreach ($n in 'baseline', 'hover-b', 'click-start', 'key-escape', 'drag', 'right-click') {
+    foreach ($n in 'baseline', 'type-text', 'hover-b', 'swipe', 'click-start', 'key-escape', 'drag', 'right-click') {
         & pwsh -NoProfile -File $tools -Action emit -Path (Join-Path $out "pc-$n.png") 2>&1 | ForEach-Object { Write-Host $_ }
     }
     Section 'host status after the session'

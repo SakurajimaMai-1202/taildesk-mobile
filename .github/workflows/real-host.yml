@@ -45,6 +45,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      # 跟 Android 那一輪同樣的主機條件：先換解析度、開記事本，再啟動主機
+      - name: 整理主機桌面（解析度、桌布、記事本）
+        shell: pwsh
+        run: ./tools/realhost/host-tools.ps1 -Action desktop
       - name: 下載、啟動主機、找出連線網址
         shell: pwsh
         run: ./tools/realhost/probe-windows.ps1 -Version $env:TAILREMOTE_VERSION -Phase host

@@ -96,6 +96,10 @@ class RemoteSessionView @JvmOverloads constructor(
     /** 指標速度：乘在原本的加速上（慢 0.7、標準 1.0、快 1.4） */
     var pointerGainMultiplier = 1.0f
 
+    /** 這一次觸控算了幾次游標移動、其中幾次有送進工作階段。只給 [DebugLog] 用 */
+    private var debugMoves = 0
+    private var debugMovesSent = 0
+
     /** 捲動方向反過來 */
     var reverseScroll = false
 
@@ -207,6 +211,7 @@ class RemoteSessionView @JvmOverloads constructor(
         if (handle === session) return
         releaseHeldInput()
         session = handle
+        DebugLog.d { "bindSession bound=${handle != null}" }
         if (handle == null) {
             videoWidth = if (demoMode) DEMO_VIDEO_WIDTH else 0
             videoHeight = if (demoMode) DEMO_VIDEO_HEIGHT else 0
@@ -237,6 +242,7 @@ class RemoteSessionView @JvmOverloads constructor(
     fun setCursorEmbedded(embedded: Boolean) {
         if (cursorEmbedded == embedded) return
         cursorEmbedded = embedded
+        DebugLog.d { "cursorEmbedded=$embedded" }
         invalidate()
     }
 
@@ -448,7 +454,9 @@ class RemoteSessionView @JvmOverloads constructor(
         val gain = (1.0f + (step / 18.0f).coerceIn(0f, 1.8f)) * pointerGainMultiplier
         cursorX = (cursorX + (dxPx * gain) / width).coerceIn(0f, 1f)
         cursorY = (cursorY + (dyPx * gain) / height).coerceIn(0f, 1f)
-        session?.use { NativeBridge.pointerMove(it, cursorX, cursorY) }
+        val sent = session?.use { NativeBridge.pointerMove(it, cursorX, cursorY) } != null
+        debugMoves++
+        if (sent) debugMovesSent++
         postInvalidateOnAnimation()
     }
 
@@ -464,10 +472,11 @@ class RemoteSessionView @JvmOverloads constructor(
     }
 
     private fun click(button: Int) {
-        session?.use {
+        val sent = session?.use {
             NativeBridge.mouseButton(it, true, button, cursorX, cursorY)
             NativeBridge.mouseButton(it, false, button, cursorX, cursorY)
-        }
+        } != null
+        DebugLog.d { "click button=$button at=$cursorX,$cursorY sent=$sent" }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -485,6 +494,12 @@ class RemoteSessionView @JvmOverloads constructor(
                 movedBeyondTap = false
                 isDraggingLeft = false
                 twoFingerActive = false
+                debugMoves = 0
+                debugMovesSent = 0
+                DebugLog.d {
+                    "touch down at=${event.x},${event.y} bound=${session != null} embedded=$cursorEmbedded " +
+                        "cursor=$cursorX,$cursorY picture=${picture.width()}x${picture.height()} gain=$pointerGainMultiplier"
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 if (event.pointerCount == 2) {
@@ -513,6 +528,7 @@ class RemoteSessionView @JvmOverloads constructor(
                         isDraggingLeft = true
                         movedBeyondTap = true
                         session?.use { NativeBridge.mouseButton(it, true, NativeBridge.BUTTON_LEFT, cursorX, cursorY) }
+                        DebugLog.d { "drag start at=$cursorX,$cursorY" }
                         haptic(HapticFeedbackConstants.LONG_PRESS)
                         invalidate()
                     }
@@ -563,6 +579,10 @@ class RemoteSessionView @JvmOverloads constructor(
                 lastTouchY = event.getY(next)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                DebugLog.d {
+                    "touch end action=${event.actionMasked} moves=$debugMoves sent=$debugMovesSent cursor=$cursorX,$cursorY " +
+                        "dragging=$isDraggingLeft moved=$movedBeyondTap heldMs=${event.eventTime - downTimeMs}"
+                }
                 if (isDraggingLeft) {
                     releaseHeldInput()
                 } else if (!movedBeyondTap && event.actionMasked == MotionEvent.ACTION_UP) {

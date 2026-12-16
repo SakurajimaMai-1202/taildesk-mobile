@@ -404,8 +404,14 @@ class SessionController(
         override fun onConnectionState(connected: Boolean) =
             submit(SessionLogic.Event.ConnectionState(generation, connected))
 
-        override fun onHostMessage(kind: Int, detail: String) =
+        override fun onHostMessage(kind: Int, detail: String) {
+            // 只有「游標有沒有畫進影像」的內容是 0 或 1，其他種類只記長度
+            DebugLog.d {
+                val shown = if (kind == NativeBridge.HOST_CURSOR_EMBEDDED) detail else "len=${detail.length}"
+                "hostMessage kind=$kind $shown"
+            }
             submit(SessionLogic.Event.HostMessage(generation, kind, detail))
+        }
 
         override fun onError(kind: Int, message: String) =
             submit(SessionLogic.Event.NativeError(generation, kind, message))

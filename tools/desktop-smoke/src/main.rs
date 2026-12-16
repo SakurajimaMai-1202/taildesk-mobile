@@ -65,6 +65,11 @@ fn key(down: bool, code: &str, gap_ms: u64) -> PointerAction {
 fn pointer_check_steps() -> Vec<PointerStep> {
     vec![
         PointerStep { name: "baseline", actions: vec![] },
+        // 手機那邊是先送字、後動游標，這裡照同樣的順序
+        PointerStep {
+            name: "type-text",
+            actions: vec![act(EngineCommand::TextInput { text: "pointer check".to_string() }, 0)],
+        },
         // 沒按鍵的移動：走不保證送達的 mouse 通道，停下來之後再用可靠通道補一個
         PointerStep {
             name: "hover-a",
@@ -74,6 +79,8 @@ fn pointer_check_steps() -> Vec<PointerStep> {
             name: "hover-b",
             actions: vec![act(EngineCommand::PointerMove { x: 0.75, y: 0.60 }, 0)],
         },
+        // 像手指滑過去：一小段時間內連續很多個移動，只有最後補的那一個走可靠通道
+        PointerStep { name: "swipe", actions: swipe_moves((0.50, 0.50), (0.80, 0.62), 48, 14) },
         PointerStep {
             name: "click-start",
             actions: vec![
@@ -108,6 +115,38 @@ fn pointer_check_steps() -> Vec<PointerStep> {
             actions: vec![key(true, "Escape", 60), key(false, "Escape", 0)],
         },
     ]
+}
+
+/// 從 `from` 到 `to` 的一串移動，每個隔 `gap_ms` 毫秒
+fn swipe_moves(from: (f32, f32), to: (f32, f32), count: u32, gap_ms: u64) -> Vec<PointerAction> {
+    (1..=count)
+        .map(|i| {
+            let t = i as f32 / count as f32;
+            let x = from.0 + (to.0 - from.0) * t;
+            let y = from.1 + (to.1 - from.1) * t;
+            act(EngineCommand::PointerMove { x, y }, gap_ms)
+        })
+        .collect()
+}
+
+/// pointer-check 跑步驟的時候主迴圈不會轉，主機這段時間送來的訊息在這裡印出來
+fn drain_host_messages(ev_rx: &std::sync::mpsc::Receiver<SmokeEvent>, start: Instant, step: &str) -> (bool, bool) {
+    let (mut engine_error, mut connection_lost) = (false, false);
+    while let Ok(ev) = ev_rx.try_recv() {
+        match ev {
+            SmokeEvent::HostMsg(m) => println!("[+{:?}] Host DC msg (during {step}): {:?}", start.elapsed(), m),
+            SmokeEvent::Error(e) => {
+                eprintln!("[M0] Engine error (during {step}): {e}");
+                engine_error = true;
+            }
+            SmokeEvent::ConnectionLost => {
+                eprintln!("[M0] Connection lost (during {step})");
+                connection_lost = true;
+            }
+            _ => {}
+        }
+    }
+    (engine_error, connection_lost)
 }
 
 /// TAILDESK_SMOKE_HOOK：JSON 字串陣列，第一個是程式、其餘是參數。每一步的名稱會接在最後面
@@ -413,7 +452,17 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                                     }
                                     std::thread::sleep(Duration::from_millis(900));
                                     run_hook(&hook, step.name);
+                                    let (err, lost) = drain_host_messages(&ev_rx, start, step.name);
+                                    engine_error |= err;
+                                    connection_lost |= lost;
+                                    if err || lost {
+                                        break;
+                                    }
                                 }
+                                std::thread::sleep(Duration::from_millis(1500));
+                                let (err, lost) = drain_host_messages(&ev_rx, start, "end");
+                                engine_error |= err;
+                                connection_lost |= lost;
                                 println!("[M0] pointer-check steps finished");
                                 steps_done = true;
                             }
@@ -504,6 +553,7 @@ mod tests {
                         buttons_down += if *down { 1 } else { -1 };
                     }
                     EngineCommand::Key { down, .. } => keys_down += if *down { 1 } else { -1 },
+                    EngineCommand::TextInput { text } => assert!(!text.is_empty()),
                     _ => panic!("unexpected command in step {}", step.name),
                 }
             }
@@ -513,6 +563,20 @@ mod tests {
         }
         assert_eq!(steps[0].name, "baseline");
         assert!(steps[0].actions.is_empty());
+    }
+
+    #[test]
+    fn a_swipe_ends_exactly_on_its_target_and_moves_every_step() {
+        let moves = swipe_moves((0.5, 0.5), (0.8, 0.62), 48, 14);
+        assert_eq!(moves.len(), 48);
+        let mut last = (0.5f32, 0.5f32);
+        for m in &moves {
+            let EngineCommand::PointerMove { x, y } = m.cmd else { panic!("not a move") };
+            assert!(x > last.0 && y > last.1);
+            last = (x, y);
+            assert_eq!(m.gap_ms, 14);
+        }
+        assert!((last.0 - 0.8).abs() < 1e-6 && (last.1 - 0.62).abs() < 1e-6);
     }
 
     #[test]

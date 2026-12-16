@@ -20,7 +20,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-ACTIONS = ("shot", "cursor", "notepad-text", "activate", "status", "foreground", "unfocus")
+ACTIONS = ("shot", "cursor", "probe", "notepad-text", "activate", "status", "foreground", "unfocus")
 T0 = time.time()
 
 try:
