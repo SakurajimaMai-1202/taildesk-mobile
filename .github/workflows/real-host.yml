@@ -166,17 +166,22 @@ jobs:
           $cmdFile = Join-Path $env:RUNNER_TEMP 'avd-setup.cmd'
           $lines = @(
             '@echo off',
-            "call `"$mgr`" --install `"emulator`" `"platform-tools`" `"system-images;android-34;default;x86_64`" `"system-images;android-30;default;x86_64`" < NUL",
+            'set IMG=system-images;android-28;default;x86_64',
+            "call `"$mgr`" --install `"emulator`" `"platform-tools`" `"%IMG%`" < NUL",
+            'if not errorlevel 1 goto create',
+            'echo android-28 image not available, using android-30',
+            'set IMG=system-images;android-30;default;x86_64',
+            "call `"$mgr`" --install `"emulator`" `"platform-tools`" `"%IMG%`" < NUL",
             'if errorlevel 1 exit /b 1',
-            "call `"$avd`" create avd -n ci -k `"system-images;android-34;default;x86_64`" -d pixel_6 --force < NUL",
-            'if errorlevel 1 exit /b 1',
-            "call `"$avd`" create avd -n ci-tcg -k `"system-images;android-30;default;x86_64`" -d pixel_6 --force < NUL",
+            ':create',
+            'echo image: %IMG%',
+            "call `"$avd`" create avd -n ci-tcg -k `"%IMG%`" -d pixel_6 --force < NUL",
             'exit /b %errorlevel%'
           )
           Set-Content -Path $cmdFile -Value $lines -Encoding ascii
           cmd /c $cmdFile 2>&1 | Select-Object -Last 12
           if ($LASTEXITCODE -ne 0) { Write-Host '::error::系統映像或 AVD 沒有建起來'; exit 1 }
-          foreach ($n in @('ci', 'ci-tcg')) { Add-Content -Path (Join-Path $avdHome "$n.avd\config.ini") -Value 'hw.keyboard=yes' }
+          foreach ($n in @('ci-tcg')) { Add-Content -Path (Join-Path $avdHome "$n.avd\config.ini") -Value 'hw.keyboard=yes' }
           $emu = Join-Path $sdk 'emulator\emulator.exe'
           & $emu -list-avds
           & $emu -accel-check 2>&1 | Select-Object -Last 4

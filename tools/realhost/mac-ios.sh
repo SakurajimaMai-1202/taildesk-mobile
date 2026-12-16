@@ -103,6 +103,24 @@ if [ "$PHASE" = "host" ]; then
   if [ -z "$cli" ] || [ ! -x "$cli" ]; then echo 'MAC_RESULT: no command-line tool found in the app'; exit 1; fi
   printf '%s' "$cli" > "$clifile"
 
+  section 'desktop: wallpaper'
+  # 這台機器的桌面預設是全黑。換成系統內建的桌布，畫面才看得出是桌面
+  wall=''
+  for f in '/System/Library/Desktop Pictures/Sequoia.heic' '/System/Library/Desktop Pictures/Sonoma.heic' '/System/Library/Desktop Pictures/Ventura Graphic.heic' '/System/Library/Desktop Pictures/Monterey Graphic.heic'; do
+    [ -f "$f" ] && { wall="$f"; break; }
+  done
+  if [ -z "$wall" ]; then
+    wall="$(find '/System/Library/Desktop Pictures' -maxdepth 1 -type f \( -name '*.heic' -o -name '*.jpg' -o -name '*.png' \) 2>/dev/null | sort | head -1)"
+  fi
+  ls '/System/Library/Desktop Pictures' 2>/dev/null | head -12
+  if [ -n "$wall" ]; then
+    echo "wallpaper: $(basename "$wall")"
+    quiet 20 osascript -e "tell application \"System Events\" to tell every desktop to set picture to \"$wall\"" || echo 'wallpaper not set'
+    sleep 3
+  else
+    echo 'no built-in wallpaper found'
+  fi
+
   section 'desktop: a TextEdit window in front'
   desk="$work/desk"; mkdir -p "$desk"
   doc="$desk/TailDesk real-host test.rtf"
@@ -210,7 +228,7 @@ if [ "$PHASE" = "run" ]; then
   data="$(xcrun simctl get_app_container "$SIM_DEVICE" "$BUNDLE_APP" data 2>/dev/null || true)"
   [ -n "$data" ] && rm -f "$data/Documents/connect-trace.txt"
   typed='Hello from TailDesk on iOS'
-  xcrun simctl launch "$SIM_DEVICE" "$BUNDLE_APP" -connectAddress "$base" -connectToken "$token" -connectType "$typed" -connectTypeDelay 8 >/dev/null
+  xcrun simctl launch "$SIM_DEVICE" "$BUNDLE_APP" -connectAddress "$base" -connectToken "$token" -connectType "$typed" -connectTypeDelay 8 -connectKeysDelay 22 -connectLandscapeDelay 38 >/dev/null
   data="$(xcrun simctl get_app_container "$SIM_DEVICE" "$BUNDLE_APP" data 2>/dev/null || true)"
   trace="$data/Documents/connect-trace.txt"
   sleep 1
@@ -229,13 +247,17 @@ if [ "$PHASE" = "run" ]; then
   sleep 9
   simshot ios-rh-03-typed.png
   hostshot mac-host-typed.png
-  sleep 4
-  simshot ios-rh-04-later.png
+  sleep 7
+  simshot ios-rh-04-keys.png
+  sleep 16
+  simshot ios-rh-05-landscape.png
+  sleep 3
+  simshot ios-rh-06-landscape-later.png
 
   section 'app trace (states and seconds only)'
   if [ -f "$trace" ]; then redact < "$trace" | head -40; else echo 'no trace file'; fi
   section 'text in the host document'
-  doctext="$(quiet 15 osascript -e 'tell application "TextEdit" to get text of document 1' || true)"
+  doctext="$(perl -e 'alarm shift; exec @ARGV or exit 127' 15 osascript -e 'tell application "TextEdit" to get text of document 1' 2>&1 || true)"
   printf '%s\n' "$doctext" | tail -4
   typed_ok=0
   printf '%s' "$doctext" | grep -q "$typed" && typed_ok=1

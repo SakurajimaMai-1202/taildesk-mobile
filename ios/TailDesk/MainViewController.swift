@@ -915,6 +915,42 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
             self.controller?.sendText(text)
             self.launchTrace("text sent (\(text.count) characters)")
         }
+        scheduleLaunchExtras()
+    }
+
+    /// `-connectKeysDelay <秒>`：連上之後過幾秒打開按鍵列（跟按鍵盤鈕一樣）。
+    /// `-connectLandscapeDelay <秒>`：連上之後過幾秒收起按鍵列、把畫面轉成橫向（iOS 16 以上）。
+    private var launchExtrasScheduled = false
+
+    private func scheduleLaunchExtras() {
+        guard !launchExtrasScheduled else { return }
+        launchExtrasScheduled = true
+        let defaults = UserDefaults.standard
+        let keysDelay: Double = defaults.double(forKey: "connectKeysDelay")
+        if keysDelay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(keysDelay, 120)) { [weak self] in
+                guard let self = self, self.demo == nil, self.controller?.state == .connected else { return }
+                self.setPanel(open: true, animated: false)
+                self.launchTrace("key row opened")
+            }
+        }
+        let landscapeDelay: Double = defaults.double(forKey: "connectLandscapeDelay")
+        if landscapeDelay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + min(landscapeDelay, 120)) { [weak self] in
+                guard let self = self, self.demo == nil, self.controller?.state == .connected else { return }
+                self.setPanel(open: false, animated: false)
+                self.view.endEditing(true)
+                if #available(iOS 16.0, *), let scene = self.view.window?.windowScene {
+                    scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { [weak self] error in
+                        self?.launchTrace("landscape refused: \(error.localizedDescription)")
+                    }
+                    self.setNeedsUpdateOfSupportedInterfaceOrientations()
+                    self.launchTrace("landscape requested")
+                } else {
+                    self.launchTrace("landscape not available")
+                }
+            }
+        }
     }
     #endif
 

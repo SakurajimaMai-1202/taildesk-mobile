@@ -14,15 +14,14 @@ $pidFile = Join-Path $tmp 'emulator.pid'
 $cfgFile = Join-Path $tmp 'emulator.cfg'
 $log = Join-Path $tmp 'emulator.log'
 
-$common = @('-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-memory', '3072', '-verbose', '-gpu', 'swiftshader_indirect')
-# 前兩輪：這種機器上 WHPX 建不起分割區（hr=c0350005），跟顯示設定無關。
-# 所以先再試兩種 WHPX 的變化，都不行就退到不用硬體加速（很慢，用比較輕的 Android 11 映像）。
+$common = @('-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-memory', '2048', '-verbose', '-gpu', 'swiftshader_indirect')
+# 前三輪：這種機器上 WHPX 建不起分割區（hr=c0350005），-cores 1 一樣，
+# 這版 qemu 也不收 kernel-irqchip=off（行程還會掛著不結束，上一輪被當成活著，白等了 15 分鐘）。
+# 所以直接不用硬體加速：很慢，用比較輕的舊版 Android 映像。
 $configs = @(
-    @{ name = 'whpx'; avd = $Avd; args = @('-cores', '2') },
-    @{ name = 'whpx-1core'; avd = $Avd; args = @('-cores', '1') },
-    @{ name = 'whpx-irqchip-off'; avd = $Avd; args = @('-cores', '2', '-qemu', '-accel', 'whpx,kernel-irqchip=off') },
     @{ name = 'no-accel'; avd = "$Avd-tcg"; args = @('-cores', '2', '-accel', 'off') }
 )
+$fatal = 'failed to initialize|Invalid parameter|Possible accelerators|requires hardware acceleration|Failed to setup partition'
 
 function Emu-Args($cfg) { return @('-avd', $cfg.avd) + $common + $cfg.args }
 
@@ -98,6 +97,19 @@ if ($Mode -eq 'start') {
             if ($p.HasExited) { $alive = $false; break }
         }
         if ($alive) {
+            $bad = $null
+            foreach ($f in @($log, "$log.err")) {
+                if (-not $bad -and (Test-Path $f)) { $bad = Select-String -Path $f -Pattern $fatal -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            }
+            if ($bad) {
+                # 行程還在，但 qemu 已經放棄了：不算活著，把這次開的行程收掉
+                Write-Host "attempt '$($cfg.name)' is still running but qemu gave up: $($bad.Line)"
+                Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+                Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^qemu-system' } | Stop-Process -Force -ErrorAction SilentlyContinue
+                $alive = $false
+            }
+        }
+        if ($alive) {
             Set-Content -Path $pidFile -Value $p.Id
             Set-Content -Path $cfgFile -Value $cfg.name
             Write-Host "EMULATOR_START: alive after 45 s with '$($cfg.name)' (avd $($cfg.avd)); processes: $((Emulator-Processes) -join ' ')"
@@ -108,7 +120,7 @@ if ($Mode -eq 'start') {
         Tail-Logs 8
         Crash-Events $since
     }
-    Write-Host '::error::模擬器每一組設定都在 45 秒內結束'
+    Write-Host '::error::模擬器每一組設定都起不來'
     Write-Host 'EMULATOR_START: every configuration exited'
     exit 1
 }
