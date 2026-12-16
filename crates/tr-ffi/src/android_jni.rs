@@ -8,7 +8,8 @@
 use crate::android_decoder::AndroidHardwareDecoder;
 use crate::decoder_logic::{FollowUp, error_kind, follow_up};
 use crate::jni_logic::{
-    attempt_from_java, dimension_from_java, hevc_level_from_java, listener, point_for_java, rect_for_java, to_java_int,
+    attempt_from_java, dimension_from_java, hevc_level_from_java, listener, point_for_java, prepare_result_for_java,
+    rect_for_java, to_java_int,
 };
 use crate::*;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
@@ -186,16 +187,21 @@ unsafe fn handle_ref<'a>(handle: jlong) -> Option<&'a TrSessionHandle> {
     unsafe { (handle as *const TrSessionHandle).as_ref() }
 }
 
+/// 配置字串失敗或 panic 時回 null
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_probeInterfacesJson<'a>(
     env: JNIEnv<'a>,
     _cls: JClass<'a>,
 ) -> jstring {
-    let json = serde_json::to_string(&enumerate_local_interfaces()).unwrap_or_default();
-    env.new_string(json).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
+    catch_unwind(AssertUnwindSafe(|| {
+        let json = serde_json::to_string(&enumerate_local_interfaces()).unwrap_or_default();
+        env.new_string(json).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
-/// 回傳 "handle|sdp" 這樣的一個字串
+/// 回傳 "handle|sdp" 這樣的一個字串；失敗（handle 是 0）時是 "0|"。
+/// 回傳用的 Java 字串建不出來或 panic 時回 null，這時已經建好的工作階段會先 destroy，不會留在原生這一側。
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_prepareSession<'a>(
     mut env: JNIEnv<'a>,
@@ -205,27 +211,37 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_prepareSessi
     hint_ip: JString<'a>,
     hevc_level: jint,
 ) -> jstring {
-    let hint_str: Option<String> = env.get_string(&hint_ip).ok().map(Into::into);
-    let c_hint = hint_str.and_then(|s| CString::new(s).ok());
-    let mut sdp_ptr: *mut c_char = ptr::null_mut();
-    let handle = unsafe {
-        tr_session_prepare(
-            require_ts != 0,
-            explicit_bind != 0,
-            c_hint.as_ref().map_or(ptr::null(), |c| c.as_ptr()),
-            hevc_level_from_java(hevc_level),
-            &mut sdp_ptr,
-        )
-    };
-    let sdp_str = if !sdp_ptr.is_null() {
-        let s = unsafe { CStr::from_ptr(sdp_ptr) }.to_string_lossy().into_owned();
-        unsafe { tr_free_string(sdp_ptr) };
-        s
-    } else {
-        String::new()
-    };
-    let out_str = format!("{}|{}", handle as usize as u64, sdp_str);
-    env.new_string(out_str).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
+    // 還沒交給 Kotlin 的 handle。交出去之前任何一步失敗（包括 panic）都由外面 destroy
+    let mut pending: *mut TrSessionHandle = ptr::null_mut();
+    let packed = catch_unwind(AssertUnwindSafe(|| {
+        let hint_str: Option<String> = env.get_string(&hint_ip).ok().map(Into::into);
+        let c_hint = hint_str.and_then(|s| CString::new(s).ok());
+        let mut sdp_ptr: *mut c_char = ptr::null_mut();
+        pending = unsafe {
+            tr_session_prepare(
+                require_ts != 0,
+                explicit_bind != 0,
+                c_hint.as_ref().map_or(ptr::null(), |c| c.as_ptr()),
+                hevc_level_from_java(hevc_level),
+                &mut sdp_ptr,
+            )
+        };
+        let sdp_str = if !sdp_ptr.is_null() {
+            let s = unsafe { CStr::from_ptr(sdp_ptr) }.to_string_lossy().into_owned();
+            unsafe { tr_free_string(sdp_ptr) };
+            s
+        } else {
+            String::new()
+        };
+        let out_str = prepare_result_for_java(pending as usize as u64, &sdp_str);
+        env.new_string(out_str).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut());
+    if packed.is_null() {
+        // Kotlin 拿到 null 就不知道 handle 是多少，只能在這裡收掉。空指標時是空動作
+        unsafe { tr_session_destroy(pending) };
+    }
+    packed
 }
 
 /// surface 傳 null 代表 Surface 沒了：解碼器會被放掉，下次接上之後從關鍵幀重新開始

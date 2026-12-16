@@ -46,6 +46,12 @@ pub fn hevc_level_from_java(level: i32) -> u8 {
     u8::try_from(level).ok().filter(|l| VALID_HEVC_LEVELS.contains(l)).unwrap_or(0)
 }
 
+/// `prepareSession` 回給 Kotlin 的字串：`"<handle>|<offer SDP>"`。handle 是指標值的無號十進位，0 代表失敗。
+/// SDP 原樣接在後面、不跳脫：Kotlin 只切第一個 `|`。
+pub fn prepare_result_for_java(handle: u64, offer_sdp: &str) -> String {
+    format!("{handle}|{offer_sdp}")
+}
+
 /// u32 換成 Java 的 int，超過就夾在 `Int.MAX_VALUE`
 pub fn to_java_int(value: u32) -> i32 {
     i32::try_from(value).unwrap_or(i32::MAX)
@@ -108,6 +114,13 @@ mod tests {
         for level in [0, 1, 89, 94, 187, 255, 256, -1, i32::MIN, i32::MAX] {
             assert_eq!(hevc_level_from_java(level), 0, "{level}");
         }
+    }
+
+    #[test]
+    fn prepare_result_keeps_the_handle_unsigned_and_the_sdp_whole() {
+        assert_eq!(prepare_result_for_java(0, ""), "0|");
+        let packed = prepare_result_for_java(u64::MAX, "v=0\r\na=x|y\r\n");
+        assert_eq!(packed, "18446744073709551615|v=0\r\na=x|y\r\n");
     }
 
     #[test]

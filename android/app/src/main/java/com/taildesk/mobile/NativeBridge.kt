@@ -134,6 +134,7 @@ object NativeBridge {
      * handle 是指標值印成**無號**十進位：Android 11 之後的堆積指標最高位元組帶標記，
      * 數值會超過 `Long.MAX_VALUE`，要用 `toULong().toLong()` 讀，不能用 `toLong()`。
      * handle 是 0 代表失敗（沒有可用的網路介面，或建不出工作階段），這時 SDP 是空的。
+     * 回 null 代表原生那邊建不出這個回傳字串；已經建好的工作階段會在原生那一側先收掉，沒有 handle 要 destroy。
      *
      * @param requireTs 只用 Tailscale 介面的位址（Serve 模式）
      * @param explicitBind true 綁在選到的介面位址上；false 綁萬用位址、由系統選路
