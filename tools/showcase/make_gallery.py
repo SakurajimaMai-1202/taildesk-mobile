@@ -8,19 +8,44 @@
   - real-ios-*.png、real-android-*.png：App 連上真的 TailRemote 主機時截的畫面
   - real-host-*.png：同一時間主機自己的螢幕
 這支程式只做排版：加外框、底色、說明文字，不改截圖裡的任何像素內容（只有縮放、轉正和裁圓角）。
-連上真主機的圖和示範模式的圖分開排，每張輸出只在最下面用一行小字交代來源。
+連上真主機的圖和示範模式的圖分開排，每張輸出只在最下面用小字交代來源。
+圖上的字是英文（文件以英文為主）；截圖裡 App 自己的字是什麼語言就是什麼語言，這裡不動。
 
-需要 Pillow 和 Noto Sans CJK（Debian／Ubuntu 的 fonts-noto-cjk）。
+需要 Pillow 和一套拉丁字型：依序找 Inter（Debian／Ubuntu 的 fonts-inter）、Noto Sans、Liberation Sans、
+DejaVu Sans，都沒有就用 Noto Sans CJK 自己的拉丁字。有 Noto Sans CJK（fonts-noto-cjk）的話，
+說明裡引用的中文標籤「示範畫面」會用它畫；沒有就不印那幾個中文字。
 """
 
 from __future__ import annotations
 
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-FONT_DIR = Path("/usr/share/fonts/opentype/noto")
+# 拉丁字型，(一般體, 粗體)。照順序找，第一組兩個檔都在的就用
+LATIN_FONTS = [
+    # Debian／Ubuntu
+    ("/usr/share/fonts/opentype/inter/Inter-Regular.otf", "/usr/share/fonts/opentype/inter/Inter-Bold.otf"),
+    ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf"),
+    (
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ),
+    ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+    # Arch
+    ("/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf"),
+    ("/usr/share/fonts/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"),
+    ("/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"),
+    # macOS
+    ("/System/Library/Fonts/Supplemental/Arial.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"),
+]
+# 中文字型，(一般體, 粗體)。只拿來畫說明裡引用的中文標籤；找不到拉丁字型時也拿它的拉丁字頂著
+CJK_FONTS = [
+    ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"),
+    ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc"),
+]
 TC_INDEX = 3  # Noto Sans CJK TC 在 .ttc 裡的位置
 
 BG = (11, 14, 19)
@@ -38,26 +63,65 @@ WARNING = (251, 191, 36)
 SS = 2  # 先畫兩倍大再縮回來，圓角和斜線才平滑
 
 STATES = [
-    ("connect", "連線頁"),
-    ("error", "連線失敗的訊息"),
-    ("connecting", "連線中"),
-    ("reconnecting", "重新連線中"),
-    ("unstable", "連線不穩"),
-    ("session", "遠端畫面"),
-    ("keys", "特殊鍵列"),
-    ("settings", "設定"),
+    ("connect", "Connect screen"),
+    ("error", "Connection error message"),
+    ("connecting", "Connecting"),
+    ("reconnecting", "Reconnecting"),
+    ("unstable", "Unstable connection"),
+    ("session", "Remote screen"),
+    ("keys", "Special key row"),
+    ("settings", "Settings"),
 ]
 # 這幾個狀態的畫面是 App 的示範模式（畫面角落自己有「示範畫面」標籤），整張圖最下面交代一次
 DEMO_STATES = {"error", "connecting", "reconnecting", "unstable", "session", "keys"}
 
-DEMO_NOTE = "角落標「示範畫面」的是 App 內建的示範模式，沒有連到主機"
-REAL_NOTE_IOS = "遠端桌面是真連線：iOS 模擬器用 Direct 模式連上 TailRemote v2.1.0 主機（GitHub Actions 的雲端 Mac）"
-REAL_NOTE_ANDROID = "Android 模擬器用 Direct 模式連上 TailRemote v2.1.0 主機（GitHub Actions 的雲端 Windows）"
+# App 英文介面的標籤是「Demo screen」，繁中介面是「示範畫面」；截圖是哪個語言，讀的人都要對得上
+DEMO_TAG_EN = "Demo screen"
+DEMO_TAG_ZH = "示範畫面"
+REAL_NOTE_IOS = (
+    "The remote desktop is a live session: the iOS simulator is connected in Direct mode "
+    "to a TailRemote v2.1.0 host (a GitHub Actions macOS runner)."
+)
+REAL_NOTE_ANDROID = (
+    "The Android emulator is connected in Direct mode "
+    "to a TailRemote v2.1.0 host (a GitHub Actions Windows runner)."
+)
+# 「模擬器」在英文裡 Android 叫 emulator、iOS 叫 simulator
+VIRTUAL_DEVICE = {"android": "emulator", "ios": "simulator"}
 
 
-def font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    name = "NotoSansCJK-Bold.ttc" if bold else "NotoSansCJK-Regular.ttc"
-    return ImageFont.truetype(str(FONT_DIR / name), size * SS, index=TC_INDEX)
+@lru_cache(maxsize=None)
+def faces() -> tuple[tuple[str, str] | None, tuple[str, str] | None]:
+    """找到的字型檔：(拉丁, 中文)，各是 (一般體, 粗體)；沒有的那一邊是 None。"""
+
+    def pick(candidates: list[tuple[str, str]]) -> tuple[str, str] | None:
+        for regular, bold in candidates:
+            if Path(regular).is_file() and Path(bold).is_file():
+                return regular, bold
+        return None
+
+    return pick(LATIN_FONTS), pick(CJK_FONTS)
+
+
+@lru_cache(maxsize=None)
+def load_font(path: str, pixels: int, index: int) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, pixels, index=index)
+
+
+def font(size: int, bold: bool = False, cjk: bool = False) -> ImageFont.FreeTypeFont:
+    """cjk=True 要中文字型；沒有中文字型，或沒要中文，就給拉丁字型。"""
+    latin, han = faces()
+    if han is not None and (cjk or latin is None):
+        return load_font(han[1 if bold else 0], size * SS, TC_INDEX)
+    if latin is not None:
+        return load_font(latin[1 if bold else 0], size * SS, 0)
+    return ImageFont.load_default(size * SS)  # 什麼都沒裝：Pillow 10.1 起內建的向量字型
+
+
+def demo_note() -> str:
+    """示範模式的說明。中文標籤只有在畫得出來的時候才印，免得變成一排方框。"""
+    tag = f'"{DEMO_TAG_EN}"' + (f" ({DEMO_TAG_ZH})" if faces()[1] is not None else "")
+    return f"Screens tagged {tag} in the corner are the app's built-in demo mode, not connected to a host."
 
 
 def s(value: float) -> int:
@@ -123,12 +187,105 @@ def device_width(shot: Image.Image, height: float) -> float:
     return height * shot.width / shot.height + height * 0.024
 
 
+def runs(value: str) -> list[tuple[bool, str]]:
+    """把一行字切成 (是不是中日韓字, 那一段) ；兩種字型都有的時候才需要切。"""
+    latin, han = faces()
+    if latin is None or han is None:
+        return [(False, value)]
+    out: list[tuple[bool, str]] = []
+    for ch in value:
+        wide = ord(ch) >= 0x2E80
+        if out and out[-1][0] == wide:
+            out[-1] = (wide, out[-1][1] + ch)
+        else:
+            out.append((wide, ch))
+    return out
+
+
 def text(d: ImageDraw.ImageDraw, xy: tuple[float, float], value: str, size: int, color, bold=False, anchor="la") -> None:
-    d.text((s(xy[0]), s(xy[1])), value, font=font(size, bold), fill=color, anchor=anchor)
+    parts = runs(value)
+    if len(parts) == 1 and not parts[0][0]:
+        d.text((s(xy[0]), s(xy[1])), value, font=font(size, bold), fill=color, anchor=anchor)
+        return
+    # 中英混排：一段一段畫，全部對齊拉丁字型的基線
+    ascent, descent = font(size, bold).getmetrics()
+    x, y = float(s(xy[0])), float(s(xy[1]))
+    total = sum(font(size, bold, wide).getlength(part) for wide, part in parts)
+    if anchor[0] == "m":
+        x -= total / 2
+    elif anchor[0] == "r":
+        x -= total
+    if anchor[1] == "a":
+        y += ascent
+    elif anchor[1] == "m":
+        y += (ascent - descent) / 2
+    for wide, part in parts:
+        face = font(size, bold, wide)
+        d.text((x, y), part, font=face, fill=color, anchor="ls")
+        x += face.getlength(part)
 
 
 def text_width(value: str, size: int, bold=False) -> float:
-    return font(size, bold).getlength(value) / SS
+    return sum(font(size, bold, wide).getlength(part) for wide, part in runs(value)) / SS
+
+
+def line_height(size: int) -> int:
+    return int(round(size * 1.36))
+
+
+def wrap(value: str, size: int, max_width: float, bold=False, balance=False) -> list[str]:
+    """照寬度在空白的地方換行。balance=True 會在行數不變的前提下把每行收到差不多長（置中的說明用）。"""
+
+    def greedy(limit: float) -> list[str]:
+        lines: list[str] = []
+        line = ""
+        for word in value.split(" "):
+            trial = f"{line} {word}" if line else word
+            if line and text_width(trial, size, bold) > limit:
+                lines.append(line)
+                line = word
+            else:
+                line = trial
+        return lines + [line]
+
+    lines = greedy(max_width)
+    if balance and len(lines) > 1:
+        limit = max_width
+        while limit > 8:
+            limit -= 8
+            trial = greedy(limit)
+            if len(trial) > len(lines) or max(text_width(item, size, bold) for item in trial) > max_width:
+                break
+            lines = trial
+    return lines
+
+
+def fit_size(values: list[str], size: int, max_width: float, bold=False, min_size: int = 12) -> int:
+    """這幾行字都放得進 max_width 的最大字級（不超過 size，不小於 min_size）。"""
+    while size > min_size and any(text_width(value, size, bold) > max_width for value in values):
+        size -= 1
+    return size
+
+
+def paragraph(
+    d: ImageDraw.ImageDraw,
+    xy: tuple[float, float],
+    value: str,
+    size: int,
+    color,
+    max_width: float,
+    bold=False,
+    anchor="la",
+    min_size: int | None = None,
+    balance=False,
+) -> float:
+    """畫一段字：太寬先縮字（最小到 min_size），還是太寬就換行。回傳這段字底下的 y。"""
+    size = fit_size([value], size, max_width, bold, min_size or size)
+    step = line_height(size)
+    lines = wrap(value, size, max_width, bold, balance)
+    for i, line in enumerate(lines):
+        text(d, (xy[0], xy[1] + i * step), line, size, color, bold, anchor)
+    return xy[1] + len(lines) * step
 
 
 def pill(d: ImageDraw.ImageDraw, x: float, y: float, value: str, size: int = 22, color=ACCENT) -> float:
@@ -160,9 +317,26 @@ def first(raw: Path, *names: str) -> Image.Image | None:
     return None
 
 
-def footnote(d: ImageDraw.ImageDraw, x: float, y: float, *parts: str, size: int = 22) -> None:
-    """整張圖唯一的一行來源說明。"""
-    text(d, (x, y), "　".join(part for part in parts if part), size, TEXT_3)
+def note_lines(sentences: list[str], size: int, max_width: float) -> list[str]:
+    """來源說明要排成哪幾行：一行放得下就一行，放不下就一句一行（一句還是太長才在句子裡換行）。"""
+    sentences = [sentence for sentence in sentences if sentence]
+    joined = " ".join(sentences)
+    if text_width(joined, size) <= max_width:
+        return [joined]
+    return [line for sentence in sentences for line in wrap(sentence, size, max_width, balance=True)]
+
+
+def footnote_extra(sentences: list[str], max_width: float, size: int = 22) -> int:
+    """來源說明超過一行時，比一行多出來的高度。"""
+    return (len(note_lines(sentences, size, max_width)) - 1) * line_height(size)
+
+
+def footnote(d: ImageDraw.ImageDraw, x: float, y: float, sentences: list[str], max_width: float, size: int = 22) -> None:
+    """整張圖唯一的來源說明。y 是最後一行的位置，放不下一行就往上多排幾行。"""
+    lines = note_lines(sentences, size, max_width)
+    step = line_height(size)
+    for i, line in enumerate(lines):
+        text(d, (x, y - (len(lines) - 1 - i) * step), line, size, TEXT_3)
 
 
 # ---------------------------------------------------------------------------
@@ -173,13 +347,17 @@ def make_hero(raw: Path, out: Path) -> None:
     canvas = backdrop(width, height)
     d = ImageDraw.Draw(canvas)
 
-    text(d, (130, 230), "TailDesk", 150, TEXT, bold=True)
-    text(d, (136, 450), "TailRemote 主機的手機用戶端", 54, TEXT)
-    text(d, (136, 532), "Android 和 iOS 各一個原生 App，共用一份 Rust 核心", 36, TEXT_2)
+    # 左欄的字不能壓到右邊的手機（x=1040 起）：太寬先縮字，再不行就換行，下面的跟著往下排
+    left, column = 136.0, 1040 - 136 - 50
+    text(d, (130, 246), "TailDesk", 150, TEXT, bold=True)
+    y = paragraph(d, (left, 450), "Mobile client for TailRemote hosts", 54, TEXT, column, min_size=46)
+    y = paragraph(d, (left, y + 9), "Native Android and iOS apps sharing one Rust core", 36, TEXT_2, column, min_size=31)
 
-    x = 136.0
-    for label, color in (("Android", SUCCESS), ("iOS", ACCENT), ("Rust 核心", WARNING), ("AGPL-3.0-only", TEXT_2)):
-        x += pill(d, x, 640, label, 26, color) + 16
+    x, y = left, y + 59
+    for label, color in (("Android", SUCCESS), ("iOS", ACCENT), ("Rust core", WARNING), ("AGPL-3.0-only", TEXT_2)):
+        if x > left and x + text_width(label, 26, True) + 36 > left + column:
+            x, y = left, y + 64
+        x += pill(d, x, y, label, 26, color) + 16
 
     land = first(raw, "real-ios-landscape.png")
     port = first(raw, "real-ios-typed.png", "real-ios-session.png")
@@ -187,35 +365,39 @@ def make_hero(raw: Path, out: Path) -> None:
     real = land is not None or port is not None
     if land is not None and land.width > land.height:
         w, h = paste_device(canvas, land, 1040, 150, 540)
-        text(d, (1040 + w / 2, 150 + h + 18), "iPhone 橫放 · 遠端的 Mac 桌面", 22, TEXT_3, anchor="ma")
+        text(d, (1040 + w / 2, 150 + h + 18), "iPhone, landscape · remote Mac desktop", 22, TEXT_3, anchor="ma")
     if host is not None:
         w, h = paste_device(canvas, host, 1040, 790, 330, screen=True)
-        text(d, (1040 + w + 26, 790 + 120), "主機自己的螢幕", 26, TEXT_2)
-        text(d, (1040 + w + 26, 790 + 162), "手機打的字出現在這份文件裡", 22, TEXT_3)
+        # 說明夾在主機螢幕和右邊直放的手機（x=1960 起）中間
+        beside = 1960 - 34 - (1040 + w + 26)
+        y = paragraph(d, (1040 + w + 26, 790 + 120), "The host's own screen", 26, TEXT_2, beside)
+        note = "Text typed on the phone appears in this document"
+        paragraph(d, (1040 + w + 26, y + 7), note, 22, TEXT_3, beside, balance=True)
     if port is not None:
         w, h = paste_device(canvas, port, 1960, 300, 860)
-        text(d, (1960 + w / 2, 300 + h + 18), "iPhone 直放", 22, TEXT_3, anchor="ma")
+        text(d, (1960 + w / 2, 300 + h + 18), "iPhone, portrait", 22, TEXT_3, anchor="ma")
     if not real:
         # 沒有真連線的圖就退回示範模式的畫面，而且照實寫
         shots = [
-            (load(raw, "android-connect.png"), 1090, 190, 880, "Android · 連線頁"),
-            (load(raw, "ios-keys.png"), 1560, 110, 1010, "iOS · 特殊鍵列"),
+            (load(raw, "android-connect.png"), 1090, 190, 880, "Android · Connect screen"),
+            (load(raw, "ios-keys.png"), 1560, 110, 1010, "iOS · Special key row"),
         ]
         for shot, sx, sy, sh, label in shots:
             if shot is None:
                 continue
             w, h = paste_device(canvas, shot, sx, sy, sh)
             text(d, (sx + w / 2, sy + h + 22), label, 22, TEXT_3, anchor="ma")
-    footnote(d, 136, height - 70, REAL_NOTE_IOS if real else DEMO_NOTE)
+    # 來源說明留在直放手機的左邊，不去碰它底下的字
+    footnote(d, left, height - 70, [REAL_NOTE_IOS if real else demo_note()], 1960 - 60 - left)
     finish(canvas, out / "hero.png")
 
 
 def make_real(raw: Path, out: Path) -> None:
     """連上真主機的那幾張：手機畫面和同一時間主機自己的螢幕並排。"""
     phones = [
-        (first(raw, "real-ios-session.png"), "連上之後", "手機上看到遠端的桌面"),
-        (first(raw, "real-ios-typed.png"), "從手機打字", "字出現在主機的文件裡"),
-        (first(raw, "real-ios-keys.png"), "特殊鍵列", "Ctrl、Alt、方向鍵這些"),
+        (first(raw, "real-ios-session.png"), "Once connected", "The remote desktop, seen on the phone"),
+        (first(raw, "real-ios-typed.png"), "Typing from the phone", "The text appears in the host's document"),
+        (first(raw, "real-ios-keys.png"), "Special key row", "Ctrl, Alt, arrow keys and the like"),
     ]
     phones = [item for item in phones if item[0] is not None]
     host = first(raw, "real-host-mac.png")
@@ -226,24 +408,35 @@ def make_real(raw: Path, out: Path) -> None:
     host_h = 600
     host_w = device_width(host, host_h) if host is not None else 0
     width = int(margin * 2 + sum(widths) + gap * (len(phones) - 1) + (host_w + gap + 30 if host is not None else 0))
-    height = int(top + cell_h + 230)
+    source = [
+        "Real screenshots; only the frames and captions were added.",
+        "The host is a GitHub Actions macOS runner; the windows on its desktop were opened during the test.",
+    ]
+    # 每支手機底下的字不超過自己那一格；標題一起縮，小字放不下就換行，圖跟著加高
+    caption_w = min(widths) + gap - 30
+    label_size = fit_size([label for _, label, _ in phones], 30, caption_w, True, 22)
+    note_rows = max(len(wrap(note, 21, caption_w, balance=True)) for _, _, note in phones)
+    height = int(top + cell_h + 230 + (note_rows - 1) * line_height(21) + footnote_extra(source, width - margin * 2))
     canvas = backdrop(width, height)
     d = ImageDraw.Draw(canvas)
-    text(d, (margin, 70), "連上真的主機", 60, TEXT, bold=True)
-    text(d, (margin, 160), "iOS 模擬器裡的 TailDesk，用 Direct 模式連上 TailRemote v2.1.0", 26, TEXT_2)
+    text(d, (margin, 70), "Connected to a real host", 60, TEXT, bold=True)
+    subtitle = "TailDesk in the iOS simulator, connected in Direct mode to TailRemote v2.1.0"
+    text(d, (margin, 160), subtitle, fit_size([subtitle], 26, width - margin * 2, min_size=18), TEXT_2)
     x = float(margin)
     for (shot, label, note), w in zip(phones, widths):
         fw, fh = paste_device(canvas, shot, x, top, cell_h)
-        text(d, (x + fw / 2, top + fh + 20), label, 30, TEXT, bold=True, anchor="ma")
-        text(d, (x + fw / 2, top + fh + 64), note, 21, TEXT_3, anchor="ma")
+        text(d, (x + fw / 2, top + fh + 20), label, label_size, TEXT, bold=True, anchor="ma")
+        paragraph(d, (x + fw / 2, top + fh + 64), note, 21, TEXT_3, caption_w, anchor="ma", balance=True)
         x += w + gap
     if host is not None:
         x += 30
         y = top + (cell_h - host_h) / 2
         fw, fh = paste_device(canvas, host, x, y, host_h, screen=True)
-        text(d, (x + fw / 2, y + fh + 20), "主機自己的螢幕", 30, TEXT, bold=True, anchor="ma")
-        text(d, (x + fw / 2, y + fh + 64), "同一時間在主機上截的", 21, TEXT_3, anchor="ma")
-    footnote(d, margin, height - 64, "真截圖，只加了外框和說明文字。主機是 GitHub Actions 的雲端 Mac，桌面上的視窗是測試時開的")
+        text(d, (x + fw / 2, y + fh + 20), "The host's own screen", 30, TEXT, bold=True, anchor="ma")
+        paragraph(
+            d, (x + fw / 2, y + fh + 64), "Captured on the host at the same moment", 21, TEXT_3, fw, anchor="ma", balance=True
+        )
+    footnote(d, margin, height - 64, source, width - margin * 2)
     finish(canvas, out / "real-session.png")
 
 
@@ -259,12 +452,18 @@ def make_grid(raw: Path, out: Path, platform: str, title: str, source: str) -> N
     gap_x, margin = 70, 110
     top, row_gap = 250, 100
     width = int(margin * 2 + columns * cell_w + (columns - 1) * gap_x)
-    height = int(top + rows * (cell_h + row_gap) + 90)
+    note = [
+        f"Real screenshots from the {VIRTUAL_DEVICE[platform]}; only the frames and captions were added.",
+        demo_note(),
+    ]
+    height = int(top + rows * (cell_h + row_gap) + 90 + footnote_extra(note, width - margin * 2))
     canvas = backdrop(width, height)
     d = ImageDraw.Draw(canvas)
 
     text(d, (margin, 70), title, 60, TEXT, bold=True)
-    text(d, (margin, 160), source, 26, TEXT_2)
+    text(d, (margin, 160), source, fit_size([source], 26, width - margin * 2, min_size=18), TEXT_2)
+    # 每格的名稱用同一個字級，最長的那個也不能超出自己那一欄
+    label_size = fit_size([label for _, label, _ in shots], 30, cell_w + gap_x - 30, True, 20)
 
     for i, (state, label, shot) in enumerate(shots):
         col, row = i % columns, i // columns
@@ -273,16 +472,16 @@ def make_grid(raw: Path, out: Path, platform: str, title: str, source: str) -> N
         y = top + row * (cell_h + row_gap)
         fw, fh = paste_device(canvas, shot, x, y, cell_h)
         cx = x + fw / 2
-        text(d, (cx, y + fh + 20), label, 30, TEXT, bold=True, anchor="ma")
-    footnote(d, margin, height - 64, "模擬器上的真截圖，只加了外框和說明文字。" + DEMO_NOTE)
+        text(d, (cx, y + fh + 20), label, label_size, TEXT, bold=True, anchor="ma")
+    footnote(d, margin, height - 64, note, width - margin * 2)
     finish(canvas, out / f"{platform}-screens.png")
 
 
 def make_landscape(raw: Path, out: Path) -> None:
     shots = [
-        (first(raw, "real-ios-landscape.png"), "iPhone · 遠端的 Mac 桌面", True),
-        (load(raw, "android-land-session.png"), "Android · 遠端畫面", False),
-        (load(raw, "android-land-keys.png"), "Android · 特殊鍵列", False),
+        (first(raw, "real-ios-landscape.png"), "iPhone · remote Mac desktop", True),
+        (load(raw, "android-land-session.png"), "Android · Remote screen", False),
+        (load(raw, "android-land-keys.png"), "Android · Special key row", False),
     ]
     # 只收真的橫向（寬大於高）的截圖，模擬器沒轉成功的不拿來充數
     shots = [item for item in shots if item[0] is not None and item[0].width > item[0].height][:2]
@@ -291,24 +490,28 @@ def make_landscape(raw: Path, out: Path) -> None:
     cell_h, margin, gap = 470, 110, 80
     widths = [device_width(shot, cell_h) for shot, _, _ in shots]
     width = int(margin * 2 + sum(widths) + gap * (len(shots) - 1))
-    height = 250 + cell_h + 170
+    has_real = any(real for _, _, real in shots)
+    has_demo = any(not real for _, _, real in shots)
+    # 真連線的那張是 iOS 模擬器（simulator），示範模式的是 Android 模擬器（emulator）
+    devices = " and ".join(name for name, present in (("simulator", has_real), ("emulator", has_demo)) if present)
+    note = [
+        f"Real screenshots from the {devices}.",
+        "The Mac desktop one was captured while connected to a real host." if has_real else "",
+        demo_note() if has_demo else "",
+    ]
+    height = 250 + cell_h + 170 + footnote_extra(note, width - margin * 2)
     canvas = backdrop(width, height)
     d = ImageDraw.Draw(canvas)
-    text(d, (margin, 70), "橫放", 60, TEXT, bold=True)
-    text(d, (margin, 160), "手機轉橫，遠端畫面跟著放大", 26, TEXT_2)
+    text(d, (margin, 70), "Landscape", 60, TEXT, bold=True)
+    subtitle = "Turn the phone sideways and the remote screen gets bigger"
+    text(d, (margin, 160), subtitle, fit_size([subtitle], 26, width - margin * 2, min_size=18), TEXT_2)
+    label_size = fit_size([label for _, label, _ in shots], 30, min(widths) + gap - 30, True, 20)
     x = float(margin)
     for (shot, label, _), w in zip(shots, widths):
         fw, fh = paste_device(canvas, shot, x, 250, cell_h)
-        text(d, (x + fw / 2, 250 + fh + 20), label, 30, TEXT, bold=True, anchor="ma")
+        text(d, (x + fw / 2, 250 + fh + 20), label, label_size, TEXT, bold=True, anchor="ma")
         x += w + gap
-    has_real = any(real for _, _, real in shots)
-    has_demo = any(not real for _, _, real in shots)
-    footnote(
-        d,
-        margin,
-        height - 60,
-        "模擬器上的真截圖。" + ("Mac 桌面那張是連上真主機截的。" if has_real else "") + (DEMO_NOTE if has_demo else ""),
-    )
+    footnote(d, margin, height - 60, note, width - margin * 2)
     finish(canvas, out / "landscape.png")
 
 
@@ -317,7 +520,9 @@ def make_tour(raw: Path, out: Path) -> None:
     global SS
     saved, SS = SS, 1
     try:
-        width, height, device_h = 1080, 1010, 760
+        width, device_h = 1080, 760
+        note = note_lines(["A slideshow of still screenshots, not a recording.", demo_note()], 18, width - 80)
+        height = 1010 + (len(note) - 1) * line_height(18)
         frames: list[Image.Image] = []
         durations: list[int] = []
         previous: Image.Image | None = None
@@ -330,7 +535,7 @@ def make_tour(raw: Path, out: Path) -> None:
             d = ImageDraw.Draw(canvas)
             text(d, (60, 38), label, 40, TEXT, bold=True)
             text(d, (width - 60, 54), f"{index + 1} / {len(STATES)}", 22, TEXT_3, anchor="ra")
-            pair = [(a, "Android 模擬器"), (i, "iOS 模擬器")]
+            pair = [(a, "Android emulator"), (i, "iOS simulator")]
             pair = [item for item in pair if item[0] is not None]
             total = sum(device_width(shot, device_h) for shot, _ in pair) + 90 * (len(pair) - 1)
             x = (width - total) / 2
@@ -338,7 +543,9 @@ def make_tour(raw: Path, out: Path) -> None:
                 fw, fh = paste_device(canvas, shot, x, 120, device_h)
                 text(d, (x + fw / 2, 120 + fh + 14), name, 20, TEXT_2, anchor="ma")
                 x += device_width(shot, device_h) + 90
-            text(d, (width / 2, height - 44), "靜止截圖的輪播，不是錄影。" + DEMO_NOTE, 18, TEXT_3, anchor="ma")
+            for row, line in enumerate(note):
+                y = height - 44 - (len(note) - 1 - row) * line_height(18)
+                text(d, (width / 2, y), line, 18, TEXT_3, anchor="ma")
             if previous is not None:
                 for step in (0.33, 0.66):
                     frames.append(Image.blend(previous, canvas, step))
@@ -363,10 +570,12 @@ def main() -> int:
         return 2
     raw, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
+    latin, han = faces()
+    print(f"fonts  latin: {Path(latin[0]).name if latin else '-'}  cjk: {Path(han[0]).name if han else '-'}")
     make_hero(raw, out)
     make_real(raw, out)
-    make_grid(raw, out, "android", "Android", "Android 14 模擬器（API 34，x86_64），GitHub Actions 上截的")
-    make_grid(raw, out, "ios", "iOS", "iPhone 模擬器，GitHub Actions 的 macOS 機器上截的")
+    make_grid(raw, out, "android", "Android", "Android 14 emulator (API 34, x86_64), captured on GitHub Actions")
+    make_grid(raw, out, "ios", "iOS", "iPhone simulator, captured on a GitHub Actions macOS runner")
     make_landscape(raw, out)
     make_tour(raw, out)
     return 0

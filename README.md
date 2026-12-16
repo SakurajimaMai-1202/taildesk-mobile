@@ -1,169 +1,177 @@
 # taildesk-mobile
 
-TailRemote v2.1.0 主機的手機用戶端。核心用 Rust 寫，Android（Kotlin）和 iOS（Swift）各有一層薄殼。
-授權是 AGPL-3.0（只有第 3 版，`AGPL-3.0-only`），全文在 [LICENSE](LICENSE)；協定來源和注意事項見 [NOTICE.md](NOTICE.md)。
+English · [繁體中文](README.zh-TW.md) · [简体中文](README.zh-CN.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md)
 
-## 展示
+A mobile client for TailRemote v2.1.0 hosts. The core is written in Rust; Android (Kotlin) and iOS (Swift) each have a thin shell on top of it.
+The license is AGPL-3.0 (version 3 only, `AGPL-3.0-only`); the full text is in [LICENSE](LICENSE). For where the protocol comes from and other notes, see [NOTICE.md](NOTICE.md).
 
-![TailDesk：iPhone 模擬器橫放和直放時看到的遠端 Mac 桌面，旁邊是主機自己的螢幕](docs/showcase/hero.png)
+## Showcase
 
-**下面每一張手機畫面都是模擬器上的真截圖**，在 GitHub Actions 的機器上由模擬器自己的截圖指令存下來，內容沒有修過
-（橫放那張存下來是直的，轉正了）；圖上的外框、底色和說明文字是用 `tools/showcase/make_gallery.py` 排上去的。
+![TailDesk: the remote Mac desktop as seen in the iPhone simulator in landscape and in portrait, next to the host's own screen](docs/showcase/hero.png)
 
-### 連上真的主機
+**Every phone screen below is a real screenshot from an emulator or simulator**, saved on a GitHub Actions machine by the emulator's or simulator's own screenshot command, with its content not retouched
+(the landscape one was saved in portrait orientation and has been rotated upright); the frames, background and captions in the pictures were laid out with `tools/showcase/make_gallery.py`.
 
-![iOS 模擬器裡的 TailDesk 連上 TailRemote v2.1.0：遠端桌面、從手機打的字、特殊鍵列，右邊是主機自己的螢幕](docs/showcase/real-session.png)
+### Connected to a real host
 
-iOS 模擬器裡的 TailDesk 用 Direct 模式連上 TailRemote v2.1.0 主機，兩邊跑在同一台 GitHub Actions 的雲端 Mac 上（提交 `4298e48`，`.github/workflows/real-host.yml`）。
-手機上看到的是那台 Mac 的桌面；從手機送出的一行字出現在主機開著的文件裡，右邊那張是同一時間在主機上截的。
-桌面上的文件視窗和桌布是測試腳本開的、設的。這只驗了同一台機器上的 Direct 模式：
-**Android 還沒有連上真主機**（雲端的 Windows 機器上 Android 模擬器開不了機，見下面「檢查過什麼」），
-Tailscale Serve 模式、兩台機器之間真正的網路、實體手機，都還沒有試過。
+![TailDesk in the iOS simulator connected to TailRemote v2.1.0: the remote desktop, text typed from the phone, the special-key row, and on the right the host's own screen](docs/showcase/real-session.png)
+
+TailDesk in the iOS simulator connected to a TailRemote v2.1.0 host in Direct mode, with both running on the same GitHub Actions cloud Mac (commit `4298e48`, `.github/workflows/real-host.yml`).
+What the phone shows is that Mac's desktop; a line of text sent from the phone appears in the document open on the host, and the picture on the right was taken on the host at the same time.
+The document window and the wallpaper on the desktop were opened and set by the test script. This only verified Direct mode on a single machine:
+**Android has not connected to a real host yet** (the Android emulator could not boot on the cloud Windows machine; see "What was checked and what was not" below),
+and Tailscale Serve mode, a real network between two machines, and a physical phone have not been tried yet.
 
 ### Android
 
-![Android 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/android-screens.png)
+![Eight Android screens: the connect page, a connection-failure message, Connecting, Reconnecting, Unstable, the remote screen, the special-key row, Settings](docs/showcase/android-screens.png)
 
-Android 14（API 34，x86_64）模擬器，提交 `4298e48` 的 debug APK。
-角落標「示範畫面」的幾張是 App 內建的示範模式：測試圖樣是 App 自己在本機畫的，不經過網路、不送出任何輸入。
-連線中、重新連線中、連線不穩這幾個狀態，也是示範模式直接切出來給人看版面的，不是真的連線過程。
+Android 14 (API 34, x86_64) emulator, the debug APK of commit `4298e48`.
+The ones marked "Demo screen" in the corner are the app's built-in demo mode: the test pattern is drawn locally by the app itself, nothing goes over the network, and no input is sent.
+The Connecting, Reconnecting and Unstable states are also switched on directly by demo mode to show the layout; they are not a real connection in progress.
 
 ### iOS
 
-![iOS 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/ios-screens.png)
+![Eight iOS screens: the connect page, a connection-failure message, Connecting, Reconnecting, Unstable, the remote screen, the special-key row, Settings](docs/showcase/ios-screens.png)
 
-iPhone 模擬器（Xcode 16.4），提交 `4298e48` 的不簽章建置。這一組一樣是示範模式；連上真主機的畫面在上面那一節。
+iPhone simulator (Xcode 16.4), an unsigned build of commit `4298e48`. This set is demo mode as well; the screens from the connection to a real host are in the section above.
 
-### 橫放
+### Landscape
 
-![iPhone 橫放時的遠端 Mac 桌面（連上真主機截的）](docs/showcase/landscape.png)
+![The remote Mac desktop with the iPhone in landscape (captured while connected to a real host)](docs/showcase/landscape.png)
 
-和上面同一次連線，連上之後把手機轉橫。Android 的橫放這一輪模擬器沒有轉過去，所以沒有放。
+The same connection as above; the phone was turned to landscape after connecting. For Android landscape, the emulator did not rotate in this round, so no picture is included.
 
-### 輪播
+### Slideshow
 
-![同一批截圖的輪播](docs/showcase/tour.gif)
+![A slideshow of the same set of screenshots](docs/showcase/tour.gif)
 
-這是把示範模式的**靜止截圖**一張一張接起來的輪播，**不是錄影**，轉場和手勢的動畫在這裡看不到。
+This is a slideshow made by joining the demo-mode **still screenshots** one after another. It is **not a screen recording**; transition and gesture animations cannot be seen here.
 
-### 流暢度（模擬器上粗量）
+### Smoothness (rough measurements on the emulator and the simulator)
 
-| 項目 | Android 模擬器 | iOS 模擬器 |
+| Item | Android emulator | iOS simulator |
 |---|---|---|
-| 冷啟動到第一個畫面，三次 | 4014、2828、2358 ms（`am start -W` 的 TotalTime） | 300、341、301 ms（行程啟動到第一幀） |
-| 示範模式下的幀時間 | 91 幀，中位數 109 ms，第 90 百分位 150 ms（`dumpsys gfxinfo`，中間用指令滑動畫面） | 每次 250 幀，平均 16.67 ms，超過 25 ms 的 0 幀（顯示更新回呼的間隔） |
+| Cold start to the first screen, three runs | 4014, 2828, 2358 ms (TotalTime from `am start -W`) | 300, 341, 301 ms (process start to first frame) |
+| Frame time in demo mode | 91 frames, median 109 ms, 90th percentile 150 ms (`dumpsys gfxinfo`, with the screen swiped by commands in between) | 250 frames each time, average 16.67 ms, 0 frames over 25 ms (interval between display-refresh callbacks) |
 
-這些數字**只能粗看**：Android 那台模擬器沒有 GPU、用軟體繪圖，量到的慢分不出是 App 還是模擬器；iOS 模擬器跑在雲端的 Mac 上，不代表手機。
-量的是示範模式（本機畫的圖樣），**不是真的影像解碼路徑**。實體手機和真主機上的延遲、掉幀都沒有量過。
-數字出自提交 `0ca23d8` 那一輪 GitHub Actions。
+These numbers are **only a rough guide**: the Android emulator had no GPU and rendered in software, so the slowness measured cannot be attributed to either the app or the emulator; the iOS simulator ran on a cloud Mac and does not represent a phone.
+What was measured is demo mode (a locally drawn pattern), **not the real video decoding path**. Latency and dropped frames on a physical phone and with a real host have not been measured.
+The numbers come from the GitHub Actions run for commit `0ca23d8`.
 
-### 測試輸出
+### Test output
 
-`cargo test --workspace` 在 Linux x86_64 上的輸出原文在 [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt)（91 個測試通過，介面重做之前存的，Rust 的部分之後沒有改）。
+The verbatim output of `cargo test --workspace` on Linux x86_64 is in [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt) (91 tests passed; saved before the interface redesign, and the Rust part has not changed since).
 
-## 內容
+## Contents
 
-| 路徑 | 內容 |
+| Path | Contents |
 |---|---|
-| `crates/tr-proto` | HTTP 訊號的型別、輸入封包格式、H.264／HEVC 存取單元和 SPS 解析、畫面座標換算、重連間隔 |
-| `crates/tr-input` | 指標、滾輪、鍵盤、文字輸入的狀態機 |
-| `crates/tr-rtc` | 以 `str0m` 0.26.0 寫的 WebRTC 工作階段，一條 IO 執行緒 |
-| `crates/tr-ffi` | 給 iOS 的 C API（`include/taildesk_ffi.h`）和給 Android 的 JNI 入口、MediaCodec 解碼 |
-| `tools/desktop-smoke` | 在桌面上對一台主機跑一次連線的命令列工具 |
-| `android/` | Android App 的原始碼和 Gradle 設定檔（`*.gradle.kts`；沒有 Gradle wrapper）。見 [android/README.md](android/README.md) |
-| `ios/` | iOS App 的原始碼和 XcodeGen 的專案描述 `project.yml`（沒有 `.xcodeproj`，要用 XcodeGen 產生）。見 [ios/README.md](ios/README.md) |
+| `crates/tr-proto` | Types for HTTP signaling, the input packet format, H.264/HEVC access-unit and SPS parsing, screen coordinate conversion, reconnect intervals |
+| `crates/tr-input` | State machines for pointer, scroll wheel, keyboard and text input |
+| `crates/tr-rtc` | The WebRTC session, written with `str0m` 0.26.0, on one IO thread |
+| `crates/tr-ffi` | The C API for iOS (`include/taildesk_ffi.h`), and the JNI entry points and MediaCodec decoding for Android |
+| `tools/desktop-smoke` | A command-line tool that runs one connection against a host from the desktop |
+| `android/` | Source of the Android app and its Gradle configuration files (`*.gradle.kts`; there is no Gradle wrapper). See [android/README.md](android/README.md) |
+| `ios/` | Source of the iOS app and the XcodeGen project description `project.yml` (there is no `.xcodeproj`; generate it with XcodeGen). See [ios/README.md](ios/README.md) |
 
-兩個平台的 App 都在 GitHub Actions 上建置過（見下面「雲端建置」），沒有在實體裝置上跑過。對真主機連過線的只有 iOS 模擬器和 `desktop-smoke`（見下面「檢查過什麼」）。
+The apps for both platforms have been built on GitHub Actions (see "Cloud builds" below) and have not been run on a physical device. Only the iOS simulator and `desktop-smoke` have connected to a real host (see "What was checked and what was not" below).
 
-`tr-ffi` 同時產生動態函式庫和靜態函式庫（`crate-type = ["cdylib", "staticlib"]`）：Android 用 `libtr_ffi.so`；
-iOS 的輸出目錄裡 `libtr_ffi.dylib` 和 `libtr_ffi.a` 會並排，所以 `ios/project.yml` 用完整路徑連結 `.a`，不用 `-ltr_ffi`。
+`tr-ffi` produces both a dynamic library and a static library (`crate-type = ["cdylib", "staticlib"]`): Android uses `libtr_ffi.so`;
+in the iOS output directory `libtr_ffi.dylib` and `libtr_ffi.a` sit side by side, so `ios/project.yml` links the `.a` by its full path instead of using `-ltr_ffi`.
 
-## 在桌面上建置和測試
+## Building and testing on the desktop
 
-需要 Rust 1.89 以上，以及一個 C 編譯器（原因見下面「加密後端」）。
+Requires Rust 1.89 or later and a C compiler (for the reason, see "Crypto backend" below).
 
 ```bash
 cargo build --workspace --all-targets
 cargo test --workspace
 cargo clippy --workspace --all-targets
-cargo check -p tr-ffi --features host-typecheck   # 在桌面上對 Android 的 JNI 和解碼程式做型別檢查
+cargo check -p tr-ffi --features host-typecheck   # type-check the Android JNI and decoding code on the desktop
 cargo build -p desktop-smoke --release
 ```
 
-`desktop-smoke <網址> [normal|hold-video-ready|two-moves|kill-held-input]` 的結束碼：
-0 至少收到一張關鍵幀；1 連線前的步驟失敗；2 引擎錯誤；3 沒有關鍵幀；4 連線中斷。
-`kill-held-input` 會故意硬結束，固定回 0。結束碼 0 不代表各模式要觀察的行為正確，那要在主機那邊看。
+Exit codes of `desktop-smoke <URL> [normal|hold-video-ready|two-moves|kill-held-input]`:
+0 at least one keyframe was received; 1 a step before connecting failed; 2 engine error; 3 no keyframe; 4 the connection dropped.
+`kill-held-input` deliberately ends abruptly and always returns 0. Exit code 0 does not mean that the behavior each mode is meant to exercise is correct; that has to be checked on the host side.
 
-## 加密後端
+## Crypto backend
 
-工作區用 `str0m` 的 `rust-crypto` 功能。這個設定仍然會編譯 C 和組合語言：
+The workspace uses `str0m`'s `rust-crypto` feature. This configuration still compiles C and assembly:
 
 ```
-tr-ffi → tr-rtc → str0m 0.26.0 → str0m-rust-crypto 0.7.0 → dimpl 0.9.0（功能 rcgen）→ aws-lc-rs → aws-lc-sys
+tr-ffi → tr-rtc → str0m 0.26.0 → str0m-rust-crypto 0.7.0 → dimpl 0.9.0 (feature rcgen) → aws-lc-rs → aws-lc-sys
 ```
 
-`str0m-rust-crypto` 開了 `dimpl` 的 `rcgen` 功能，而 `dimpl` 的 `rcgen` 功能會帶出它的 `aws-lc-rs` 功能。
-所以替 Android 建置時需要 NDK 的工具鏈（`aarch64-linux-android-clang`）；沒有的話會停在 `aws-lc-sys` 的建置腳本。
+`str0m-rust-crypto` enables `dimpl`'s `rcgen` feature, and `dimpl`'s `rcgen` feature pulls in its `aws-lc-rs` feature.
+So building for Android needs the NDK toolchain (`aarch64-linux-android-clang`); without it the build stops at the `aws-lc-sys` build script.
 
-`cargo tree` 顯示，改用 `str0m` 的 `apple-crypto` 功能時，相依圖裡沒有 `aws-lc-sys`。
-這只看過相依圖，沒有編譯過；`str0m-apple-crypto` 的建置腳本會用到 Swift 工具鏈。工作區目前沒有改用它。
+`cargo tree` shows that with `str0m`'s `apple-crypto` feature instead, `aws-lc-sys` is not in the dependency graph.
+Only the dependency graph was looked at; nothing was compiled. The build script of `str0m-apple-crypto` uses the Swift toolchain. The workspace has not switched to it so far.
 
-## 雲端建置
+## Cloud builds
 
-`.github/workflows/ci.yml` 在 GitHub Actions 上建置，不需要自己的 Mac 或 Android SDK：
+`.github/workflows/ci.yml` builds on GitHub Actions, so you do not need your own Mac or Android SDK:
 
-| 工作 | 機器 | 做什麼 | 什麼時候跑 |
+| Job | Machine | What it does | When it runs |
 |---|---|---|---|
-| Rust 核心 | Linux | 建置、測試、`host-typecheck`、用 `rust-version` 宣告的最低版本檢查 | 每次推送 |
-| Android | Linux | 用 NDK 建 `libtr_ffi.so`（arm64-v8a、x86_64），Gradle 跑單元測試、組 debug APK | 每次推送 |
-| Android 模擬器截圖 | Linux | 把 APK 裝進模擬器，用示範參數截每個畫面，粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci shot]` |
-| iOS | macOS | XcodeGen 產生專案、跑單元測試、建 Rust 靜態函式庫、建模擬器用的 App（不簽章）、用示範參數截每個畫面、粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci ios]` |
-| 連真主機（`real-host.yml`） | Windows、macOS | 下載 TailRemote v2.1.0 主機在同一台機器上跑起來，用 `desktop-smoke` 或模擬器裡的 App 以 Direct 模式連上去、截圖 | 非 main 分支上動到這個 workflow、`tools/realhost/` 或 `tools/desktop-smoke/` 的推送，再看提交訊息裡的 `[ci host]`、`[ci host-ios]`、`[ci host-android]`；也可以手動執行 |
+| Rust core | Linux | Build, test, `host-typecheck`, and a check with the minimum version declared in `rust-version` | Every push |
+| Android | Linux | Builds `libtr_ffi.so` with the NDK (arm64-v8a, x86_64); Gradle runs the unit tests and assembles the debug APK | Every push |
+| Android emulator screenshots | Linux | Installs the APK in the emulator, captures each screen using the demo arguments, and roughly measures start-up time and frame time | Triggered manually, or when the commit message contains `[ci shot]` |
+| iOS | macOS | XcodeGen generates the project, runs the unit tests, builds the Rust static library, builds the app for the simulator (unsigned), captures each screen using the demo arguments, and roughly measures start-up time and frame time | Triggered manually, or when the commit message contains `[ci ios]` |
+| Connect to a real host (`real-host.yml`) | Windows, macOS | Downloads the TailRemote v2.1.0 host and runs it on the same machine, connects to it in Direct mode with `desktop-smoke` or the app in an emulator or simulator, and takes screenshots | Pushes on non-main branches that touch this workflow, `tools/realhost/` or `tools/desktop-smoke/`, and then depending on `[ci host]`, `[ci host-ios]`, `[ci host-android]` in the commit message; it can also be run manually |
 
-只改文件（`*.md`、`docs/`、`tools/showcase/`、`LICENSE`）的推送不會觸發；提交訊息含 `[skip ci]` 也不會。
-macOS 的機器計費倍率比 Linux 高，所以 iOS 那一項不是每次都跑。
-Android 那一項不把 Gradle wrapper 放進版本庫：它用機器上的 Gradle 在空目錄產生 8.9 的 wrapper 再拿來用。
+Pushes that change only documentation (`*.md`, `docs/`, `tools/showcase/`, `LICENSE`) do not trigger it; neither does a commit message containing `[skip ci]`.
+macOS machines are billed at a higher multiplier than Linux, so the iOS job does not run every time.
+The Android job does not put a Gradle wrapper in the repository: it uses the machine's Gradle to generate an 8.9 wrapper in an empty directory and then uses that.
 
-## 檢查過和沒檢查過的
+## What was checked and what was not
 
-檢查過（Linux x86_64 桌面）：
+Checked (Linux x86_64 desktop):
 
-- 上面「在桌面上建置和測試」那幾個 `cargo` 指令。
-- `include/taildesk_ffi.h` 用 C11 編譯器做過語法檢查。
-- 封包格式、輸入狀態機、SPS 解析、座標換算、重連間隔、解碼器的判斷邏輯、C API 的執行緒安全，各有單元測試。
+- The `cargo` commands in "Building and testing on the desktop" above.
+- `include/taildesk_ffi.h` was syntax-checked with a C11 compiler.
+- The packet format, the input state machines, SPS parsing, coordinate conversion, reconnect intervals, the decoder's decision logic and the thread safety of the C API each have unit tests.
 
-公開之前提交歷史改寫過一次：只換了第一個提交上的信箱，檔案內容沒有變。這份文件裡的提交編號是改寫之後的；當時那幾輪 GitHub Actions 的紀錄已經刪掉，在網頁上查不到。
+The commit history was rewritten once before the repository was made public: only the email address on the first commit was replaced, and file contents did not change. The commit IDs in this document are the ones after the rewrite; the records of the GitHub Actions runs from that time have been deleted and cannot be found on the web.
 
-檢查過（GitHub Actions，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪）：
+Checked (GitHub Actions, 2026-12-16, two runs, for commits `e113796` and `d4666a9`):
 
-- Android：`cargo ndk` 用 NDK 建出 arm64-v8a 和 x86_64 的 `libtr_ffi.so`，匯出的 JNI 符號是 20 個，和 `NativeBridge.kt` 的 `external fun` 數量相同；
-  `testDebugUnitTest` 的 68 個測試通過；`assembleDebug` 組出 debug APK，裡面有兩個 ABI 的 `libtr_ffi.so`。
-- iOS：XcodeGen 2.49.0 讀得懂 `project.yml`；Xcode 16.4 上 `TailDeskTests` 的 27 個測試通過；
-  `tr-ffi` 對 `aarch64-apple-ios-sim` 建出靜態函式庫；`TailDesk` 對模擬器建置並連結成功（不簽章）；
-  App 在 iPhone 模擬器上啟動，15 秒後行程還在。
-- Android 模擬器（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，12 秒後行程還在，logcat 裡沒有 FATAL。
+- Android: `cargo ndk` built `libtr_ffi.so` for arm64-v8a and x86_64 with the NDK; 20 JNI symbols are exported, the same number as the `external fun` declarations in `NativeBridge.kt`;
+  the 68 tests of `testDebugUnitTest` passed; `assembleDebug` produced a debug APK that contains `libtr_ffi.so` for both ABIs.
+- iOS: XcodeGen 2.49.0 can read `project.yml`; the 27 tests of `TailDeskTests` passed on Xcode 16.4;
+  `tr-ffi` built a static library for `aarch64-apple-ios-sim`; `TailDesk` built and linked for the simulator (unsigned);
+  the app started on an iPhone simulator and its process was still alive after 15 seconds.
+- Android emulator (Android 14, API 34, x86_64): the debug APK installed, `MainActivity` cold-started successfully and stayed in the foreground, the process was still alive after 12 seconds, and there was no FATAL in logcat.
 
-介面重做之後再檢查過（GitHub Actions，2026-12-16，提交 `0ca23d8`，四項工作都通過）：
+Checked again after the interface redesign (GitHub Actions, 2026-12-16, commit `0ca23d8`, all four jobs passed):
 
-- Android：`testDebugUnitTest` 的 79 個測試通過，`assembleDebug` 組出 debug APK。
-- iOS：`TailDeskTests` 的 33 個測試通過，`TailDesk` 對模擬器建置並連結成功（不簽章）。
-- 兩邊的模擬器：用示範參數把連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定八個畫面各開一次，每次行程都還在，Android 的 logcat 裡沒有 FATAL。
-  這只確認畫面出得來，**沒有人在畫面上實際操作過手勢和按鍵**（Android 量幀時間時用指令滑過幾下）。
+- Android: the 79 tests of `testDebugUnitTest` passed, and `assembleDebug` produced a debug APK.
+- iOS: the 33 tests of `TailDeskTests` passed, and `TailDesk` built and linked for the simulator (unsigned).
+- The emulator and the simulator: using the demo arguments, each of the eight screens (the connect page, a connection-failure message, Connecting, Reconnecting, Unstable, the remote screen, the special-key row, Settings) was opened once; the process was still alive every time, and there was no FATAL in Android's logcat.
+  This only confirms that the screens appear; **nobody actually operated gestures or keys on the screen** (while measuring frame time on Android, a few swipes were made by command).
 
-對真主機連過線（GitHub Actions，2026-12-16，`.github/workflows/real-host.yml`；主機是上游發行頁的 TailRemote v2.1.0 執行檔，下載後對過官方公布的 SHA-256）：
+Connected to a real host (GitHub Actions, 2026-12-16, `.github/workflows/real-host.yml`; the host is the TailRemote v2.1.0 executable from the upstream release page, checked after download against the officially published SHA-256):
 
-- `desktop-smoke` 對 Windows 機器上的主機（提交 `c41fe0f`）：Direct 模式連上，收到第一張 H.264 關鍵幀（180145 位元組，紀錄裡讀到的）。
-- iOS 模擬器對同一台 macOS 機器上的主機（提交 `00b1b8a` 和 `4298e48` 兩輪）：不帶權杖的 `GET /api/status` 回 401；App 約半秒內從「連線中」變成「已連線」；
-  截圖裡看得到主機的桌面；App 送出的 26 個字出現在主機的文件裡（主機自己的螢幕截圖裡看得到）；主機的狀態顯示一個 direct 工作階段、1024x768、16 fps（第二輪）。
-  為了讓主機在沒有人的機器上能擷取畫面和送出輸入，腳本直接改了那台一次性機器的隱私權資料庫（螢幕錄製、輔助使用），自己的 Mac 上要照 TailRemote 的說明手動授權。
+- `desktop-smoke` against the host on a Windows machine (commit `c41fe0f`): it connected in Direct mode and received the first H.264 keyframe (180145 bytes, as read from the log).
+- The iOS simulator against the host on the same macOS machine (two runs, commits `00b1b8a` and `4298e48`): `GET /api/status` without a token returned 401; the app went from "Connecting" to "Connected" in about half a second;
+  the host's desktop is visible in the screenshot; the 26 characters sent by the app appeared in the host's document (visible in the host's own screenshot); the host's status showed one direct session, 1024x768, 16 fps (second run).
+  So that the host could capture the screen and send input on a machine with nobody at it, the script edited that disposable machine's privacy database directly (Screen Recording, Accessibility); on your own Mac, grant these by hand as TailRemote's instructions describe.
 
-沒檢查過：
+Not checked:
 
-- **Android App 沒有對真的主機連過線。** 試過在雲端的 Windows 機器上同時跑主機和 Android 模擬器：那台機器給不了模擬器硬體加速（WHPX 建不起虛擬機）；改用純軟體模擬後模擬器的行程起得來，但撐不到下一個步驟，重開也一樣，一次都沒有開機完成（五輪，最後一輪是提交 `36d1345`）。所以 Android 這一邊的解碼、觸控、鍵盤對真主機都沒有實測。
-- 對真主機只驗過 Direct 模式、主機和用戶端在同一台機器上的情況。Tailscale Serve（https）模式、兩台機器之間真正的網路、延遲和掉幀，都沒有試過。
-- iOS 對真主機：連線、看到畫面、送一行字、開特殊鍵列、轉橫是腳本用啟動參數觸發的，**沒有人用手指在畫面上操作過**；觸控移動游標、點擊、捲動、特殊鍵有沒有送到主機，都沒有驗。
-- 沒有在實體裝置上跑過。模擬器上只確認了 App 開得起來、各個畫面出得來；轉場、手勢回饋、觸覺回饋順不順，沒有人實際用過。
-- iOS：沒有對實機的編譯目標（`aarch64-apple-ios`）建置過，沒有簽章過。連結設定裡的 `-lresolv` 可能是多的（見 `ios/README.md`）。
-- Android：`libtr_ffi.so` 是否符合 16 KB 分頁的對齊要求沒有檢查過；release 版和簽章沒有做過。
-- 連線中斷的偵測和重連：只測了判斷用的純函式，沒有對真的網路中斷測過。
-- 主機是 Linux 時把文字拆成按鍵送出：對照表是這個專案自己寫的美式鍵盤配置，沒有對主機驗證過。
+- **The Android app has not connected to a real host.** An attempt was made to run the host and the Android emulator together on a cloud Windows machine: that machine could not give the emulator hardware acceleration (WHPX could not create the virtual machine); after switching to software-only emulation the emulator's process started but did not last until the next step, restarting it made no difference, and it never once finished booting (five runs, the last one for commit `36d1345`). So on the Android side, decoding, touch and keyboard have not been tested against a real host.
+- Against a real host, only Direct mode with the host and the client on the same machine has been verified. Tailscale Serve (https) mode, a real network between two machines, latency and dropped frames have not been tried.
+- iOS against a real host: connecting, seeing the picture, sending a line of text, opening the special-key row and turning to landscape were triggered by the script through launch arguments; **nobody operated the screen with a finger**; whether moving the pointer by touch, taps, scrolling and special keys reach the host has not been verified.
+- It has not been run on a physical device. On the emulator and the simulator it was only confirmed that the app starts and that each screen appears; nobody has actually used it to see whether transitions, gesture feedback and haptic feedback are smooth.
+- iOS: it has not been built for the device target (`aarch64-apple-ios`) and has not been signed. `-lresolv` in the link settings may be unnecessary (see `ios/README.md`).
+- Android: whether `libtr_ffi.so` meets the 16 KB page-size alignment requirement has not been checked; no release build or signing has been done.
+- Detecting a dropped connection and reconnecting: only the pure functions that make the decision were tested; it was not tested against a real network interruption.
+- Sending text as keystrokes when the host is Linux: the mapping table is a US keyboard layout written by this project itself and has not been verified against a host.
+
+## Languages
+
+The apps ship in English (default), Traditional Chinese, Simplified Chinese, Japanese, Korean, German, Spanish and French.
+They follow the system language (on Android 13 and later the per-app language setting also works); there is no in-app language switch.
+The translations of the apps and of these pages were machine-made and have not been reviewed by native speakers; corrections are welcome.
