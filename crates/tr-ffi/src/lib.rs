@@ -329,15 +329,24 @@ pub unsafe extern "C" fn tr_session_prepare(
     .unwrap_or(ptr::null_mut())
 }
 
+/// 回傳值見 `start_status`。`on_video` 和 `on_event` 都不能是空指標：少一個就回 `NULL_ARGUMENT`，
+/// 工作階段還留著。`Option<extern "C" fn>` 和 C 的函式指標是同一個 ABI，空指標就是 `None`。
+///
+/// # Safety
+/// `handle` 是空指標或來自 `tr_session_prepare` 而且還沒 destroy；`answer_sdp_utf8` 是空指標或指向以 NUL
+/// 結尾的字串；兩個回呼在 `tr_session_destroy` 回來之前都要能呼叫，`user_data` 也要活到那時候。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tr_session_start_ios(
     handle: *mut TrSessionHandle,
     answer_sdp_utf8: *const c_char,
     user_data: *mut c_void,
-    on_video: TrIosVideoCallback,
-    on_event: TrEventCallback,
+    on_video: Option<TrIosVideoCallback>,
+    on_event: Option<TrEventCallback>,
 ) -> i32 {
     catch_unwind(AssertUnwindSafe(|| {
+        let (Some(on_video), Some(on_event)) = (on_video, on_event) else {
+            return start_status::NULL_ARGUMENT;
+        };
         if answer_sdp_utf8.is_null() {
             return start_status::NULL_ARGUMENT;
         }

@@ -58,7 +58,9 @@ TrSessionHandle *tr_session_prepare(
     char **out_offer_sdp
 );
 
-// 回傳值：0 成功；-1 handle 或 answer 是 NULL；-2 沒有還沒啟動的工作階段（已經啟動過或啟動失敗過）；
+// on_video 和 on_event 都不能是 NULL，而且在 tr_session_destroy 回來之前都要能呼叫（user_data 也要活到那時候）。
+// 回傳值：0 成功；-1 handle、answer、on_video 或 on_event 是 NULL（工作階段還在，可以再試）；
+// -2 沒有還沒啟動的工作階段（已經啟動過或啟動失敗過）；
 // -3 answer 不是 UTF-8（工作階段還在，可以再試）；-4 answer 不被接受或 IO 執行緒起不來
 // （工作階段已經用掉，要重新 prepare）；-99 內部 panic。
 int32_t tr_session_start_ios(

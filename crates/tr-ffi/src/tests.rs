@@ -52,8 +52,8 @@ fn start(handle: *mut TrSessionHandle, answer: &CStr, events: &Events) -> i32 {
             handle,
             answer.as_ptr(),
             events as *const Events as *mut c_void,
-            ignore_video,
-            record_event,
+            Some(ignore_video),
+            Some(record_event),
         )
     }
 }
@@ -166,12 +166,49 @@ fn a_null_or_non_utf8_answer_leaves_the_session_startable() {
     let events = Events::default();
     let (handle, offer) = loopback_handle();
     let code = unsafe {
-        tr_session_start_ios(handle, ptr::null(), ptr::null_mut(), ignore_video, record_event)
+        tr_session_start_ios(handle, ptr::null(), ptr::null_mut(), Some(ignore_video), Some(record_event))
     };
     assert_eq!(code, start_status::NULL_ARGUMENT);
     let not_utf8 = CString::new(vec![0xff, 0xfe]).unwrap();
     assert_eq!(start(handle, &not_utf8, &events), start_status::BAD_UTF8);
     assert_eq!(start(handle, &local_answer(&offer), &events), start_status::OK);
+    unsafe { tr_session_destroy(handle) };
+}
+
+#[test]
+fn a_null_callback_is_refused_and_leaves_the_session_startable() {
+    // 空的函式指標和 None 是同一個位元樣式，C 那邊傳 NULL 進來就是 None
+    assert_eq!(std::mem::size_of::<Option<TrEventCallback>>(), std::mem::size_of::<TrEventCallback>());
+    assert_eq!(std::mem::size_of::<Option<TrIosVideoCallback>>(), std::mem::size_of::<*const c_void>());
+
+    let events = Events::default();
+    let (handle, offer) = loopback_handle();
+    let answer = local_answer(&offer);
+    let user_data = &events as *const Events as *mut c_void;
+    let try_start = |on_video: Option<TrIosVideoCallback>, on_event: Option<TrEventCallback>| unsafe {
+        tr_session_start_ios(handle, answer.as_ptr(), user_data, on_video, on_event)
+    };
+    assert_eq!(try_start(None, Some(record_event)), start_status::NULL_ARGUMENT);
+    assert_eq!(try_start(Some(ignore_video), None), start_status::NULL_ARGUMENT);
+    assert_eq!(try_start(None, None), start_status::NULL_ARGUMENT);
+
+    // 照 C 呼叫端看到的型別（回呼是一般的指標）傳真正的 NULL 進來
+    type StartAsC =
+        unsafe extern "C" fn(*mut TrSessionHandle, *const c_char, *mut c_void, *const c_void, *const c_void) -> i32;
+    type StartAsRust = unsafe extern "C" fn(
+        *mut TrSessionHandle,
+        *const c_char,
+        *mut c_void,
+        Option<TrIosVideoCallback>,
+        Option<TrEventCallback>,
+    ) -> i32;
+    // SAFETY: Option<extern "C" fn> 保證和可為空的函式指標同一個表示法，所以兩個型別的 ABI 相同
+    let start_as_c: StartAsC = unsafe { std::mem::transmute(tr_session_start_ios as StartAsRust) };
+    let code = unsafe { start_as_c(handle, answer.as_ptr(), user_data, ptr::null(), ptr::null()) };
+    assert_eq!(code, start_status::NULL_ARGUMENT);
+
+    // 工作階段沒被用掉
+    assert_eq!(try_start(Some(ignore_video), Some(record_event)), start_status::OK);
     unsafe { tr_session_destroy(handle) };
 }
 
