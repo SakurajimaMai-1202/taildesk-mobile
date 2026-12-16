@@ -9,3 +9,27 @@ reimplementation.
 - Before any public binary distribution or App Store / Google Play submission, licensing must either
   comply with AGPL-3.0 distribution terms (subject to store terms review) or obtain a separate
   commercial/dual license from the upstream author.
+
+## Timing constants
+
+Two timing values in this code are the same as the official client's, as described in the project's
+protocol notes:
+
+- 8 ms wheel coalescing window (`WHEEL_COALESCE_WINDOW`).
+- 1.5 s without an accepted frame before a keyframe is requested (`STALL_KEYFRAME_INTERVAL`).
+
+The other values were chosen for this project and are not taken from the official client:
+
+- 420 ms long-press threshold (Android view).
+- 45 ms hover settle delay (`HOVER_SETTLE_DELAY`).
+- 512-character text chunks.
+- 300 ms minimum spacing between keyframe requests (`KEYFRAME_REQUEST_MIN_INTERVAL`).
+- Stall requests back off by doubling up to 24 s (`STALL_KEYFRAME_INTERVAL_CAP`).
+- 5 s of ICE disconnection before a session is reported lost (`CONNECTION_LOST_GRACE`).
+- Reconnect schedule: 500 ms doubling to a 30 s cap, at least 2 s in direct mode, give up after
+  180 s of waiting (`RECONNECT_BASE_DELAY_MS`, `RECONNECT_MAX_DELAY_MS`,
+  `RECONNECT_DIRECT_MIN_DELAY_MS`, `RECONNECT_GIVE_UP_AFTER_MS`).
+- SPS parsing limits: 4096 bytes and 16384 pixels per side (`MAX_SPS_BYTES`, `MAX_VIDEO_DIMENSION`).
+- Android decoder: 5 ms input dequeue timeout, at most 16 output events per call, 1280x720 when no
+  size is known, 1 MiB minimum input size hint (`INPUT_DEQUEUE_TIMEOUT_US`,
+  `MAX_OUTPUT_EVENTS_PER_CALL`, `FALLBACK_CONFIGURE_SIZE`, `MIN_INPUT_SIZE_HINT`).
