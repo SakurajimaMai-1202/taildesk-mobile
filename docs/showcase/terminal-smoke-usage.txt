@@ -1,0 +1,9 @@
+$ cargo build -p desktop-smoke --release
+   Compiling tr-proto v0.1.0 (/home/user/taildesk-mobile/crates/tr-proto)
+   Compiling tr-input v0.1.0 (/home/user/taildesk-mobile/crates/tr-input)
+   Compiling tr-rtc v0.1.0 (/home/user/taildesk-mobile/crates/tr-rtc)
+   Compiling desktop-smoke v0.1.0 (/home/user/taildesk-mobile/tools/desktop-smoke)
+    Finished `release` profile [optimized] target(s) in 1m 05s
+$ ./target/release/desktop-smoke
+Usage: desktop-smoke <http(s)://host:port/?token=...> [normal|hold-video-ready|two-moves|kill-held-input]
+# exit code: 1

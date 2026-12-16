@@ -2,14 +2,15 @@
 
 TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入協定都在 Rust（`crates/tr-ffi`）裡，這個目錄是外面那層 Kotlin：畫面、觸控、HTTP 信令和連線的生命週期。
 
-## 現況：沒有建置過，也沒有執行過
+## 現況：在雲端建置過，沒有對主機連過線
 
-- **沒有用 Android Gradle Plugin 建置過。** 寫這些檔案的環境沒有 Android SDK 和 NDK，所以 `gradle assembleDebug` 一次都沒跑過，APK 沒有產生過。
-- **沒有在任何裝置或模擬器上執行過。** 觸控手勢、解碼、Surface 的切換、螢幕鍵盤、重連，全部沒有實測。
-- **`libtr_ffi.so` 沒有用 NDK 建置過**（見最上層的 README）。
-- Gradle 設定檔（外掛版本、DSL 寫法）沒有被 Gradle 讀過，可能要修。
+- **在 GitHub Actions 的 Linux 機器上建置過**（`.github/workflows/ci.yml`，2026-12-16，提交 `e1e8f53` 和 `21237d4` 的兩輪）：`cargo ndk` 用 NDK 建出 arm64-v8a 和 x86_64 的 `libtr_ffi.so`，
+  Gradle 8.9 加 Android Gradle Plugin 8.7.3 讀得懂這裡的設定檔，`testDebugUnitTest` 的 68 個測試通過，`assembleDebug` 組出 debug APK。
+- **沒有對任何主機連過線，也沒有在實體裝置上執行過。** 觸控手勢、解碼、Surface 的切換、螢幕鍵盤、重連，全部沒有實測。
+- **在雲端的模擬器上啟動過**（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，12 秒後行程還在，logcat 裡沒有 FATAL；第一個畫面的截圖在 `docs/showcase/android-first-screen.png`。只到啟動為止，沒有操作過畫面。
+- release 版和簽章沒有做過。
 
-做過的檢查只有這些，都不能代替真的建置：
+雲端建置之前做過的檢查（在版本庫外面做的）：
 
 | 檢查 | 做法 | 結果 |
 |---|---|---|
@@ -17,7 +18,7 @@ TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入
 | 不依賴 Android 的三個類別 | `SessionLogic`、`HostEndpoint`、`SessionHandle` 和它們的單元測試，放進版本庫外面的一個臨時專案（一般的 Kotlin/JVM 2.0.21、JDK 21，不是 Android 專案）編譯並執行 | 68 個測試通過 |
 | 其餘 Kotlin 檔的語法和型別 | 同樣在臨時專案裡，對著**手寫的** Android 類別替身編譯 | 編得過。替身是照記憶寫的，所以這只能抓到 Kotlin 本身的錯，不能證明對真正的 Android API 是對的 |
 
-`app/src/test` 裡的單元測試沒有在這個 Gradle 專案裡跑過（`gradle testDebugUnitTest` 需要 Android SDK）。
+`app/src/test` 裡的單元測試在雲端用 `./gradlew testDebugUnitTest` 跑過，68 個通過。
 
 ## 檔案
 
@@ -44,7 +45,7 @@ TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入
    cargo ndk -t arm64-v8a --platform 28 -o android/app/src/main/jniLibs build -p tr-ffi --release
    ```
 
-   `--platform 28` 是因為解碼那一層用到 `AMediaCodec_getName` 和 `AMediaFormat_getRect`，照 NDK 的標頭這兩個從 API 28 才有；cargo-ndk 預設的 API 等級比較低，連結時應該會找不到符號。這一點沒有實際驗證過。`scripts/build-all.sh` 裡的指令帶同一個參數，同樣沒有執行過。
+   `--platform 28` 是因為解碼那一層用到 `AMediaCodec_getName` 和 `AMediaFormat_getRect`，照 NDK 的標頭這兩個從 API 28 才有；cargo-ndk 預設的 API 等級比較低，連結時應該會找不到符號。帶 `--platform 28` 在雲端建得過；不帶會不會失敗沒有試。`scripts/build-all.sh` 裡的指令帶同一個參數，那支腳本本身沒有執行過。
 
 2. 讓 Gradle 找得到 SDK：設定環境變數 `ANDROID_HOME`，或在 `android/local.properties` 寫 `sdk.dir=<SDK 路徑>`（這個檔不進版本庫）。
 
@@ -58,7 +59,7 @@ TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入
 
 ### 為什麼沒有 Gradle wrapper
 
-`gradlew` 要搭配 `gradle/wrapper/gradle-wrapper.jar` 這個二進位檔才能用。寫這些檔案的環境沒辦法建置這個專案，也就沒辦法確認放進來的 jar 是對的，所以沒有放。請用自己裝的 Gradle（8.9 以上）；想要 wrapper 的話在 `android/` 底下執行 `gradle wrapper --gradle-version 8.9` 自己產生。
+`gradlew` 要搭配 `gradle/wrapper/gradle-wrapper.jar` 這個二進位檔才能用。版本庫裡不放這個二進位檔。請用自己裝的 Gradle（8.9 以上）；想要 wrapper 的話在 `android/` 底下執行 `gradle wrapper --gradle-version 8.9` 自己產生。
 
 ## 選用的預設值
 
@@ -124,5 +125,5 @@ token 可以寫在網址裡（`?token=…`）或填在另一個欄位。它只�
 - 不處理實體鍵盤的按鍵，也沒有修飾鍵（Ctrl、Alt 等）的按鈕。
 - 游標只畫一個圓點，不跟著主機的游標形狀變。
 - 位元率和畫質固定，沒有省流量的設定。
-- 只建置 arm64-v8a。`libtr_ffi.so` 是否符合 16 KB 分頁的對齊要求沒有檢查過。
+- 照 `scripts/build-all.sh` 只建置 arm64-v8a（雲端為了模擬器多建了 x86_64）。`libtr_ffi.so` 是否符合 16 KB 分頁的對齊要求沒有檢查過。
 - 主機版本不是 2.1.0 時只會提醒一次，不會擋下連線。

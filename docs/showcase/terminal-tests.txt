@@ -1,0 +1,142 @@
+$ cargo test --workspace
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running unittests src/main.rs (target/debug/deps/desktop_smoke-89ed561cb08f4834)
+
+running 2 tests
+test tests::success_needs_at_least_one_keyframe_and_no_failure ... ok
+test tests::the_old_mode_name_maps_to_the_new_one ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/tr_ffi-8b6e213e7bc09b9c)
+
+running 33 tests
+test decoder_logic::tests::a_delta_frame_without_a_codec_is_never_fed ... ok
+test decoder_logic::tests::a_dead_gate_stays_dead ... ok
+test decoder_logic::tests::a_keyframe_with_different_parameter_sets_reconfigures ... ok
+test decoder_logic::tests::a_dropped_frame_blocks_delta_frames_until_the_next_keyframe ... ok
+test decoder_logic::tests::a_new_gate_waits_for_a_complete_keyframe_then_configures ... ok
+test decoder_logic::tests::configure_size_prefers_the_sps_then_the_viewport_then_the_fallback ... ok
+test decoder_logic::tests::displayed_size_uses_the_crop_rectangle_when_it_makes_sense ... ok
+test decoder_logic::tests::input_plan_never_keeps_a_dequeued_buffer ... ok
+test decoder_logic::tests::input_size_hint_has_a_floor_and_cannot_overflow ... ok
+test decoder_logic::tests::output_indices_are_classified ... ok
+test decoder_logic::tests::timestamps_convert_without_overflow ... ok
+test decoder_logic::tests::without_a_surface_everything_is_dropped_and_a_keyframe_is_needed_after ... ok
+test jni_logic::tests::java_integers_are_converted_without_wrapping ... ok
+test decoder_logic::tests::follow_up_asks_for_a_keyframe_or_reports_the_codec ... ok
+test jni_logic::tests::listener_signatures_are_distinct_void_methods ... ok
+test jni_logic::tests::prepare_result_keeps_the_handle_unsigned_and_the_sdp_whole ... ok
+test jni_logic::tests::rect_and_point_arrays_for_kotlin ... ok
+test jni_logic::tests::hevc_level_from_java_never_wraps_into_a_valid_level ... ok
+test decoder_logic::tests::config_differs_on_codec_or_any_parameter_set_byte ... ok
+test tests::a_prepared_handle_can_be_destroyed_without_starting ... ok
+test tests::a_rejected_answer_uses_up_the_session ... ok
+test tests::an_event_whose_detail_holds_a_nul_is_still_delivered ... ok
+test tests::a_null_callback_is_refused_and_leaves_the_session_startable ... ok
+test tests::a_null_or_non_utf8_answer_leaves_the_session_startable ... ok
+test tests::a_second_start_is_refused_and_a_local_destroy_sends_no_end_event ... ok
+test tests::null_handles_are_ignored_by_every_function ... ok
+test tests::calls_after_the_state_was_taken_do_nothing ... ok
+test tests::probe_returns_a_json_array_that_can_be_freed ... ok
+test tests::reconnect_delay_follows_the_schedule_and_then_gives_up ... ok
+test tests::video_rect_and_point_mapping_through_the_c_functions ... ok
+test tests::prepare_gives_both_the_handle_and_the_offer_or_neither ... ok
+test tests::host_platform_set_before_start_decides_how_text_is_sent ... ok
+test tests::commands_from_several_threads_while_starting_do_not_race ... ok
+
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/lib.rs (target/debug/deps/tr_input-c18e66008375645e)
+
+running 11 tests
+test tests::linux_host_reports_characters_it_cannot_type ... ok
+test tests::linux_host_gets_key_events_with_shift_where_needed ... ok
+test tests::linux_typing_inserts_the_move_barrier_first ... ok
+test tests::test_auto_barrier_before_key_and_release_all ... ok
+test tests::linux_typing_restores_held_modifiers_and_respects_caps_lock ... ok
+test tests::test_seq_wraparound_matches_host_signed_delta ... ok
+test tests::text_goes_out_as_json_unless_the_host_is_linux ... ok
+test text_keys::tests::every_printable_ascii_character_has_a_key ... ok
+test text_keys::tests::letters_digits_and_symbols_map_to_the_expected_codes ... ok
+test text_keys::tests::non_ascii_and_control_characters_have_no_key ... ok
+test text_keys::tests::modifier_codes_are_recognized ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/deps/tr_proto-9137358d4707acc2)
+
+running 32 tests
+test reconnect::tests::huge_attempt_numbers_return_quickly ... ok
+test reconnect::tests::direct_mode_never_waits_less_than_its_floor ... ok
+test reconnect::tests::schedule_stops_once_the_budget_is_spent ... ok
+test reconnect::tests::serve_mode_doubles_from_the_base_up_to_the_cap ... ok
+test signaling::tests::host_platform_comes_from_the_status_field ... ok
+test signaling::tests::transient_errors_keep_the_existing_backoff ... ok
+test video::tests::h264_crop_larger_than_the_picture_is_rejected ... ok
+test video::tests::access_unit_reports_the_sps_dimensions ... ok
+test video::tests::h264_high_profile_with_scaling_lists_and_poc_type_1 ... ok
+test video::tests::h264_crop_units_follow_chroma_format_and_field_coding ... ok
+test video::tests::h264_sps_1080p_uses_the_bottom_crop ... ok
+test video::tests::h264_sps_without_cropping ... ok
+test video::tests::hevc_sps_1080p_uses_the_conformance_window ... ok
+test video::tests::hevc_sps_with_sub_layers_and_no_window ... ok
+test video::tests::hevc_window_units_follow_chroma_format ... ok
+test video::tests::test_hevc_csd0_concat_and_hvcc_conversion ... ok
+test viewport::tests::degenerate_rect_or_point_is_rejected ... ok
+test video::tests::wrong_nal_type_or_oversized_sps_is_rejected ... ok
+test viewport::tests::invalid_sizes_are_rejected ... ok
+test viewport::tests::points_map_relative_to_the_picture_not_the_view ... ok
+test viewport::tests::points_on_the_bars_are_clamped_and_flagged ... ok
+test viewport::tests::same_aspect_fills_the_view ... ok
+test viewport::tests::tall_video_in_a_wide_view_is_pillarboxed ... ok
+test viewport::tests::the_rectangle_never_leaves_the_view ... ok
+test viewport::tests::wide_video_in_a_tall_view_is_letterboxed ... ok
+test wire::tests::coordinates_clamp_and_round ... ok
+test wire::tests::key_layout_is_exactly_four_plus_n ... ok
+test wire::tests::mouse_button_layout ... ok
+test wire::tests::mouse_move_layout ... ok
+test wire::tests::wheel_layout_and_flags ... ok
+test wire::tests::text_chunks_stay_under_the_windows_json_limit ... ok
+test video::tests::truncated_and_garbage_sps_never_panics ... ok
+
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/deps/tr_rtc-6186a50a06c8e97b)
+
+running 13 tests
+test engine::tests::delta_frame_after_a_gap_is_dropped_until_a_keyframe ... ok
+test engine::tests::complete_keyframe_after_a_gap_is_delivered ... ok
+test engine::tests::connection_is_lost_only_after_the_grace_period ... ok
+test engine::tests::keyframe_requests_are_spaced_out ... ok
+test engine::tests::end_reason_codes_are_stable ... ok
+test engine::tests::session_start_waits_for_the_first_keyframe ... ok
+test engine::tests::stall_interval_doubles_from_the_base_up_to_the_cap ... ok
+test engine::tests::stall_level_resets_on_a_delta_frame_but_not_on_a_keyframe ... ok
+test engine::tests::stall_watchdog_waits_for_a_first_frame_and_for_the_current_interval ... ok
+test engine::tests::a_bad_answer_is_refused_without_starting_a_thread ... ok
+test engine::tests::dropping_the_handle_also_ends_the_io_thread ... ok
+test engine::tests::unsent_text_on_a_linux_host_reaches_the_callback ... ok
+test engine::tests::shutdown_reports_a_local_end_exactly_once ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+   Doc-tests tr_input
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests tr_proto
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests tr_rtc
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+# exit code: 0

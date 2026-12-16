@@ -3,9 +3,11 @@
 `taildesk-mobile` 的 iOS 這一層：一個畫面的 App，Rust 核心（`crates/tr-ffi`）經由 C 介面
 `include/taildesk_ffi.h` 連結進來。
 
-**這個目錄裡的東西都沒有編譯過，也沒有執行過。** 它是在沒有 Xcode 的 Linux 機器上寫的：
-Swift 沒有經過編譯器，`project.yml` 沒有給 XcodeGen 跑過，測試沒有跑過，也沒有對任何主機連過線。
-第一次在 Mac 上打開時，請預期要修編譯錯誤和連結設定。
+**現況：在雲端的模擬器上建置、啟動過；沒有簽章、沒有上過實機、沒有對任何主機連過線。**
+GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提交 `e1e8f53` 和 `21237d4` 的兩輪，Xcode 16.4、XcodeGen 2.49.0）上：
+`project.yml` 產生得出專案，`TailDeskTests` 的 27 個測試通過，`tr-ffi` 對 `aarch64-apple-ios-sim` 建出靜態函式庫，
+`TailDesk` 對模擬器建置並連結成功（`CODE_SIGNING_ALLOWED=NO`），App 在 iPhone 模擬器上啟動、15 秒後行程還在。
+沒有對實機的編譯目標（`aarch64-apple-ios`）建置過；手勢、解碼、鍵盤、重連都沒有實測。
 
 ## 內容
 
@@ -27,7 +29,7 @@ Swift 沒有經過編譯器，`project.yml` 沒有給 XcodeGen 跑過，測試�
 
 需要一台 Mac，裝好 Xcode、Rust（含 iOS 的編譯目標）和 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 核心用到的加密函式庫有 C 和組合語言（見根目錄 README 的「加密後端」），所以要有 Xcode 的命令列工具；
-還需不需要別的建置工具沒有確認過。
+GitHub 的 macOS 機器上除了 Xcode、Rust 和 XcodeGen 沒有另外裝東西就建得過。
 
 ```bash
 # 1. 在 repo 根目錄建 Rust 核心的靜態函式庫
@@ -52,7 +54,8 @@ open TailDesk.xcodeproj
 （crate 同時產生兩種），寫 `-ltr_ffi` 會先挑到 dylib，所以不這樣寫。
 
 除了靜態函式庫本身，另外加了 `Security.framework`、`-lresolv`、`-liconv`。這三項是照 Rust 標準函式庫在
-Apple 平台上常見的需求寫的，**沒有實際連結過，可能多、也可能少**。正確的清單用這個指令看：
+Apple 平台上常見的需求寫的。模擬器的建置用這個設定連結成功；當時 `--print native-static-libs` 印的是
+`-liconv -lSystem -lc -lm`，沒有 `-lresolv`，所以 `-lresolv` 可能是多的（留著沒有造成錯誤）。實機目標的清單沒有看過，用這個指令看：
 
 ```bash
 cargo rustc -p tr-ffi --release --target aarch64-apple-ios --crate-type staticlib -- --print native-static-libs
@@ -65,7 +68,7 @@ xcodebuild test -project TailDesk.xcodeproj -scheme TailDeskTests \
   -destination 'platform=iOS Simulator,name=<模擬器名稱>'
 ```
 
-測試 target 只編 `SessionDecisions.swift` 和測試本身，不需要 App，也不需要 Rust 函式庫。這些測試沒有跑過。
+測試 target 只編 `SessionDecisions.swift` 和測試本身，不需要 App，也不需要 Rust 函式庫。這些測試在雲端跑過，27 個通過。
 
 ## 使用
 
