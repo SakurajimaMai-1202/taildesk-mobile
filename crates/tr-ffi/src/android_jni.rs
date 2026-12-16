@@ -398,14 +398,25 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendKey<'a>(
     repeat: jboolean,
     code: JString<'a>,
 ) {
-    if let Ok(s) = env.get_string(&code) {
-        let rs: String = s.into();
-        if let Ok(cs) = CString::new(rs) {
-            unsafe {
-                tr_session_key(handle as *mut TrSessionHandle, down != 0, repeat != 0, cs.as_ptr());
+    // panic 不能穿過 JNI 邊界；`code` 是 null 或讀不到字串時什麼都不送
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if code.is_null() {
+            return;
+        }
+        if let Ok(s) = env.get_string(&code) {
+            let rs: String = s.into();
+            if let Ok(cs) = CString::new(rs) {
+                unsafe {
+                    tr_session_key(
+                        handle as *mut TrSessionHandle,
+                        down != 0,
+                        repeat != 0,
+                        cs.as_ptr(),
+                    );
+                }
             }
         }
-    }
+    }));
 }
 
 /// 修飾鍵位元：Shift 1、Ctrl 2、Alt 4、Meta 8、CapsLock 16
@@ -435,12 +446,18 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendText<'a>
     handle: jlong,
     text: JString<'a>,
 ) {
-    if let Ok(s) = env.get_string(&text) {
-        let rs: String = s.into();
-        if let Ok(cs) = CString::new(rs) {
-            unsafe { tr_session_text_input(handle as *mut TrSessionHandle, cs.as_ptr()) };
+    // panic 不能穿過 JNI 邊界；`text` 是 null 或讀不到字串時什麼都不送
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if text.is_null() {
+            return;
         }
-    }
+        if let Ok(s) = env.get_string(&text) {
+            let rs: String = s.into();
+            if let Ok(cs) = CString::new(rs) {
+                unsafe { tr_session_text_input(handle as *mut TrSessionHandle, cs.as_ptr()) };
+            }
+        }
+    }));
 }
 
 /// platform 是 `/api/status` 的 `platform`（"macos"、"windows"、"linux"）；不認得的當成不知道
