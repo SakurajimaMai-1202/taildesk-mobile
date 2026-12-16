@@ -185,25 +185,80 @@ jobs:
           "$adb" shell input keyevent 82 || true
           "$adb" install app-debug.apk
           "$adb" logcat -c
-          "$adb" shell am start -W -n com.taildesk.mobile/.MainActivity
-          sleep 12
-          # App 還活著才算數：行程不在就讓這一步失敗
-          "$adb" shell pidof com.taildesk.mobile
+          pkg=com.taildesk.mobile
+          act=$pkg/.MainActivity
+          alive() {
+            # App 還活著才算數：行程不在就印出當掉的紀錄並讓這一步失敗
+            if ! "$adb" shell pidof $pkg > /dev/null; then
+              echo "::error::App 在 $1 這個畫面結束了"
+              "$adb" logcat -d -t 600 | grep -A 40 -E 'FATAL EXCEPTION|UnsatisfiedLinkError' | head -120
+              exit 1
+            fi
+          }
+          shot() {
+            # $1 = demo 狀態（空字串是一般啟動），$2 = 檔名
+            if [ -n "$1" ]; then "$adb" shell am start -n $act --es demo "$1" > /dev/null; else "$adb" shell am start -n $act > /dev/null; fi
+            sleep 4
+            alive "$2"
+            "$adb" exec-out screencap -p > "$2"
+            echo "-----BEGIN SHOT $2-----"
+            base64 < "$2" | fold -w 76
+            echo "-----END SHOT-----"
+          }
+          # 冷啟動時間：每次先強制停止，量三次（模擬器、軟體繪圖，只能粗看）
+          echo "-----BEGIN METRICS android-start-----"
+          for i in 1 2 3; do
+            "$adb" shell am force-stop $pkg
+            sleep 2
+            "$adb" shell am start -W -n $act | grep -E 'TotalTime|WaitTime|LaunchState' | tr -d '\r'
+            sleep 3
+          done
+          echo "-----END METRICS-----"
+          sleep 6
+          alive first-launch
           "$adb" shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' || true
-          "$adb" exec-out screencap -p > android-first-screen.png
-          "$adb" logcat -d -t 400 > logcat.txt || true
+          shot "" android-connect.png
+          for state in error connecting reconnecting unstable session keys settings; do
+            "$adb" shell am force-stop $pkg
+            shot "$state" "android-$state.png"
+          done
+          # 幀時間：在示範模式的按鍵列畫面上滑按鍵列、拖游標、點一下，再讀 gfxinfo
+          "$adb" shell am force-stop $pkg
+          "$adb" shell am start -n $act --es demo keys > /dev/null
+          sleep 4
+          "$adb" shell dumpsys gfxinfo $pkg reset > /dev/null
+          for y in 1950 2050 2150 2250; do
+            "$adb" shell input swipe 900 $y 200 $y 300
+            "$adb" shell input swipe 200 $y 900 $y 300
+          done
+          for i in 1 2 3; do
+            "$adb" shell input swipe 300 700 800 1100 400
+            "$adb" shell input tap 540 900
+            "$adb" shell input swipe 800 1100 300 700 400
+          done
+          sleep 1
+          alive frame-stats
+          echo "-----BEGIN METRICS android-frames-----"
+          "$adb" shell dumpsys gfxinfo $pkg | grep -E 'Total frames rendered|Janky frames|percentile|Number Missed Vsync|Number Slow UI thread|Number Slow bitmap|Number Slow issue draw|Number Frame deadline' | tr -d '\r'
+          echo "-----END METRICS-----"
+          # 橫向兩張
+          "$adb" shell settings put system accelerometer_rotation 0
+          "$adb" shell settings put system user_rotation 1
+          sleep 3
+          "$adb" shell am force-stop $pkg
+          shot session android-land-session.png
+          "$adb" shell am force-stop $pkg
+          shot keys android-land-keys.png
+          "$adb" shell settings put system user_rotation 0
+          "$adb" logcat -d -t 600 > logcat.txt || true
           grep -E 'FATAL|AndroidRuntime|UnsatisfiedLinkError' logcat.txt || echo "LOGCAT_NO_FATAL"
-          ls -l android-first-screen.png
-          # 截圖也用 base64 印進紀錄：只讀得到紀錄、下載不了 artifact 的環境也能取回同一張圖
-          echo "-----BEGIN SHOT android-first-screen.png-----"
-          base64 < android-first-screen.png | fold -w 76
-          echo "-----END SHOT-----"
+          ls -l android-*.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: android-emulator
           path: |
-            android-first-screen.png
+            android-*.png
             logcat.txt
             emulator.log
           retention-days: 7
@@ -268,16 +323,45 @@ jobs:
           xcrun simctl boot "$SIM_DEVICE" || true
           xcrun simctl bootstatus "$SIM_DEVICE" -b
           xcrun simctl install "$SIM_DEVICE" "$app"
-          xcrun simctl launch "$SIM_DEVICE" com.example.taildesk
-          sleep 15
-          # App 還活著才算數
-          xcrun simctl spawn "$SIM_DEVICE" launchctl list | grep -i taildesk
-          xcrun simctl io "$SIM_DEVICE" screenshot ios-first-screen.png
-          ls -l ios-first-screen.png
-          # 截圖也用 base64 印進紀錄：只讀得到紀錄、下載不了 artifact 的環境也能取回同一張圖
-          echo "-----BEGIN SHOT ios-first-screen.png-----"
-          base64 < ios-first-screen.png | fold -w 76
-          echo "-----END SHOT-----"
+          bundle=com.example.taildesk
+          alive() {
+            # App 還活著才算數
+            if ! xcrun simctl spawn "$SIM_DEVICE" launchctl list | grep -qi taildesk; then
+              echo "::error::App 在 $1 這個畫面結束了"
+              exit 1
+            fi
+          }
+          shot() {
+            # $1 = demo 狀態（空字串是一般啟動），$2 = 檔名，$3 = 等幾秒
+            xcrun simctl terminate "$SIM_DEVICE" $bundle 2>/dev/null || true
+            if [ -n "$1" ]; then xcrun simctl launch "$SIM_DEVICE" $bundle -demo "$1"; else xcrun simctl launch "$SIM_DEVICE" $bundle; fi
+            sleep "$3"
+            alive "$2"
+            xcrun simctl io "$SIM_DEVICE" screenshot "$2"
+            # 縮到長邊 1400，紀錄才不會太大
+            sips -Z 1400 "$2" > /dev/null
+            echo "-----BEGIN SHOT $2-----"
+            base64 < "$2" | fold -w 76
+            echo "-----END SHOT-----"
+          }
+          shot "" ios-connect.png 15
+          for state in error connecting reconnecting unstable session keys settings; do
+            shot "$state" "ios-$state.png" 5
+          done
+          # 啟動到第一格、和 4 秒腳本動畫的幀間隔：App 自己量、寫進 Documents（模擬器數字只能粗看）
+          echo "-----BEGIN METRICS ios-----"
+          for i in 1 2 3; do
+            xcrun simctl terminate "$SIM_DEVICE" $bundle 2>/dev/null || true
+            sleep 1
+            xcrun simctl launch "$SIM_DEVICE" $bundle -demo keys -perfProbe 1
+            sleep 9
+            alive perf-probe
+            data=$(xcrun simctl get_app_container "$SIM_DEVICE" $bundle data)
+            echo "run=$i"
+            cat "$data/Documents/perf-probe.txt" || echo "perf-probe.txt 不存在"
+          done
+          echo "-----END METRICS-----"
+          ls -l ios-*.png
       - name: 失敗時列出編譯器的錯誤
         if: failure()
         run: |
@@ -292,7 +376,7 @@ jobs:
         with:
           name: ios-simulator
           path: |
-            ios-first-screen.png
+            ios-*.png
             ${{ runner.temp }}/xcode-tests.log
             ${{ runner.temp }}/xcode-build.log
           retention-days: 7
