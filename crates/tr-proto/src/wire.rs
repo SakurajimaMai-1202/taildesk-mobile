@@ -174,3 +174,76 @@ pub fn pack_text_chunks(text: &str) -> Vec<String> {
 pub fn pack_sas_json() -> &'static str {
     r#"{"type":"sas"}"#
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 主機對移動、按鈕、滾輪要求長度剛好相符，多一個或少一個位元組整包丟掉，
+    // 所以這裡把每個欄位的位移釘死。
+
+    #[test]
+    fn mouse_move_layout() {
+        let b = pack_mouse_move(MOD_SHIFT | MOD_CAPS_LOCK, 1.0, 0.0, 0x0403_0201);
+        assert_eq!(b, [0x01, 17, 0xFF, 0xFF, 0x00, 0x00, 0x01, 0x02, 0x03, 0x04]);
+    }
+
+    #[test]
+    fn mouse_button_layout() {
+        let down = pack_mouse_button(true, MOD_CTRL, MouseButton::Right, 0.0, 1.0, 7);
+        assert_eq!(down, [0x02, 2, 2, 0x00, 0x00, 0xFF, 0xFF, 7, 0, 0, 0]);
+        let up = pack_mouse_button(false, 0, MouseButton::Forward, 0.0, 0.0, 8);
+        assert_eq!(up[0], OP_MOUSE_UP);
+        assert_eq!(up[2], 4);
+    }
+
+    #[test]
+    fn wheel_layout_and_flags() {
+        let b = pack_wheel(MOD_ALT, true, Some((1.0, 1.0)), 1.5, -2.0).unwrap();
+        assert_eq!(b.len(), 15);
+        assert_eq!(&b[..7], &[0x04, 4, 0b11, 0xFF, 0xFF, 0xFF, 0xFF]);
+        assert_eq!(&b[7..11], &1.5f32.to_le_bytes());
+        assert_eq!(&b[11..15], &(-2.0f32).to_le_bytes());
+
+        let lines_no_xy = pack_wheel(0, false, None, 0.0, 3.0).unwrap();
+        assert_eq!(lines_no_xy[2], 0);
+        assert_eq!(&lines_no_xy[3..7], &[0, 0, 0, 0]);
+
+        assert!(pack_wheel(0, true, None, f32::NAN, 0.0).is_none());
+        assert!(pack_wheel(0, true, None, 0.0, f32::INFINITY).is_none());
+    }
+
+    #[test]
+    fn key_layout_is_exactly_four_plus_n() {
+        let b = pack_key(true, MOD_META, true, "KeyA").unwrap();
+        assert_eq!(b, [0x05, 8, 1, 4, b'K', b'e', b'y', b'A']);
+        let up = pack_key(false, 0, false, "Enter").unwrap();
+        assert_eq!(up[0], OP_KEY_UP);
+        assert_eq!(up.len(), 4 + 5);
+
+        assert!(pack_key(true, 0, false, "").is_none());
+        assert!(pack_key(true, 0, false, &"x".repeat(255)).is_some());
+        assert!(pack_key(true, 0, false, &"x".repeat(256)).is_none());
+    }
+
+    #[test]
+    fn coordinates_clamp_and_round() {
+        assert_eq!(norm_to_u16(-0.5), 0);
+        assert_eq!(norm_to_u16(2.0), 65535);
+        assert_eq!(norm_to_u16(0.5), 32768);
+        assert_eq!(norm_to_u16(f32::NAN), 0);
+    }
+
+    #[test]
+    fn text_chunks_stay_under_the_windows_json_limit() {
+        // 最壞情況：每個字元在 JSON 裡都要寫成 \u00XX（6 位元組）
+        let worst = "\u{1}".repeat(1200);
+        let chunks = pack_text_chunks(&worst);
+        assert_eq!(chunks.len(), 3);
+        assert!(chunks.iter().all(|c| c.len() <= 8192));
+        assert!(pack_text_chunks("").is_empty());
+
+        let cjk = pack_text_chunks("測試");
+        assert_eq!(cjk, vec![r#"{"type":"text","text":"測試"}"#.to_string()]);
+    }
+}
