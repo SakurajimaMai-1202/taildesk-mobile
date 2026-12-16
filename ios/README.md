@@ -4,11 +4,11 @@
 `include/taildesk_ffi.h` 連結進來。
 
 **現況：在雲端的模擬器上建置、啟動過；沒有簽章、沒有上過實機、沒有對任何主機連過線。**
-GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提交 `e1e8f53` 和 `21237d4` 的兩輪，Xcode 16.4、XcodeGen 2.49.0）上：
+GitHub Actions 的 macOS 機器（`.github/workflows/ci.yml`，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪，Xcode 16.4、XcodeGen 2.49.0）上：
 `project.yml` 產生得出專案，`TailDeskTests` 的 27 個測試通過，`tr-ffi` 對 `aarch64-apple-ios-sim` 建出靜態函式庫，
 `TailDesk` 對模擬器建置並連結成功（`CODE_SIGNING_ALLOWED=NO`），App 在 iPhone 模擬器上啟動、15 秒後行程還在。
 沒有對實機的編譯目標（`aarch64-apple-ios`）建置過；手勢、解碼、鍵盤、重連都沒有實測。
-這兩輪之後加的深色介面、按鍵列、設定和示範模式，在提交 `d9503ee` 那一輪建置過：`TailDeskTests` 的 33 個測試通過，App 用示範參數把八個畫面各開一次，行程都還在；截圖在 `docs/showcase/raw/ios-*.png`。只確認畫面出得來，沒有人在畫面上實際操作過。
+這兩輪之後加的深色介面、按鍵列、設定和示範模式，在提交 `0ca23d8` 那一輪建置過：`TailDeskTests` 的 33 個測試通過，App 用示範參數把八個畫面各開一次，行程都還在；截圖在 `docs/showcase/raw/ios-*.png`。只確認畫面出得來，沒有人在畫面上實際操作過。
 
 ## 內容
 
@@ -74,7 +74,7 @@ xcodebuild test -project TailDesk.xcodeproj -scheme TailDeskTests \
   -destination 'platform=iOS Simulator,name=<模擬器名稱>'
 ```
 
-測試 target 只編 `SessionDecisions.swift` 和測試本身，不需要 App，也不需要 Rust 函式庫。最早那兩輪跑的是當時的 27 個測試；之後加了 6 個（修飾鍵狀態、指標速度），提交 `d9503ee` 那一輪 33 個都通過。
+測試 target 只編 `SessionDecisions.swift` 和測試本身，不需要 App，也不需要 Rust 函式庫。最早那兩輪跑的是當時的 27 個測試；之後加了 6 個（修飾鍵狀態、指標速度），提交 `0ca23d8` 那一輪 33 個都通過。
 
 ## 使用
 

@@ -17,19 +17,19 @@ TailRemote v2.1.0 主機的手機用戶端。核心用 Rust 寫，Android（Kotl
 
 ![Android 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/android-screens.png)
 
-Android 14（API 34，x86_64）模擬器，提交 `d9503ee` 的 debug APK。
+Android 14（API 34，x86_64）模擬器，提交 `0ca23d8` 的 debug APK。
 
 ### iOS
 
 ![iOS 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/ios-screens.png)
 
-iPhone 模擬器（Xcode 16.4），提交 `d9503ee` 的不簽章建置。
+iPhone 模擬器（Xcode 16.4），提交 `0ca23d8` 的不簽章建置。
 
 ### 橫放
 
 ![Android 橫放時的遠端畫面（示範模式）](docs/showcase/landscape.png)
 
-這一張是前一輪（提交 `bdfcf0e`）截的，那之後 Android 的程式沒有再改。模擬器的轉向指令不是每次都生效，所以橫放只有這一張；iOS 的橫放沒有截過。
+這一張是前一輪（提交 `640b2c0`）截的，那之後 Android 的程式沒有再改。模擬器的轉向指令不是每次都生效，所以橫放只有這一張；iOS 的橫放沒有截過。
 
 ### 輪播
 
@@ -46,7 +46,7 @@ iPhone 模擬器（Xcode 16.4），提交 `d9503ee` 的不簽章建置。
 
 這些數字**只能粗看**：Android 那台模擬器沒有 GPU、用軟體繪圖，量到的慢分不出是 App 還是模擬器；iOS 模擬器跑在雲端的 Mac 上，不代表手機。
 量的是示範模式（本機畫的圖樣），**不是真的影像解碼路徑**。實體手機和真主機上的延遲、掉幀都沒有量過。
-數字出自提交 `d9503ee` 那一輪（GitHub Actions 執行編號 49823705681）。
+數字出自提交 `0ca23d8` 那一輪 GitHub Actions。
 
 ### 測試輸出
 
@@ -122,7 +122,9 @@ Android 那一項不把 Gradle wrapper 放進版本庫：它用機器上的 Grad
 - `include/taildesk_ffi.h` 用 C11 編譯器做過語法檢查。
 - 封包格式、輸入狀態機、SPS 解析、座標換算、重連間隔、解碼器的判斷邏輯、C API 的執行緒安全，各有單元測試。
 
-檢查過（GitHub Actions，2026-12-16，提交 `e1e8f53` 和 `21237d4` 的兩輪）：
+公開之前提交歷史改寫過一次：只換了第一個提交上的信箱，檔案內容沒有變。這份文件裡的提交編號是改寫之後的；當時那幾輪 GitHub Actions 的紀錄已經刪掉，在網頁上查不到。
+
+檢查過（GitHub Actions，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪）：
 
 - Android：`cargo ndk` 用 NDK 建出 arm64-v8a 和 x86_64 的 `libtr_ffi.so`，匯出的 JNI 符號是 20 個，和 `NativeBridge.kt` 的 `external fun` 數量相同；
   `testDebugUnitTest` 的 68 個測試通過；`assembleDebug` 組出 debug APK，裡面有兩個 ABI 的 `libtr_ffi.so`。
@@ -131,7 +133,7 @@ Android 那一項不把 Gradle wrapper 放進版本庫：它用機器上的 Grad
   App 在 iPhone 模擬器上啟動，15 秒後行程還在。
 - Android 模擬器（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，12 秒後行程還在，logcat 裡沒有 FATAL。
 
-介面重做之後再檢查過（GitHub Actions，2026-12-16，提交 `d9503ee`，執行編號 49823705681，四項工作都通過）：
+介面重做之後再檢查過（GitHub Actions，2026-12-16，提交 `0ca23d8`，四項工作都通過）：
 
 - Android：`testDebugUnitTest` 的 79 個測試通過，`assembleDebug` 組出 debug APK。
 - iOS：`TailDeskTests` 的 33 個測試通過，`TailDesk` 對模擬器建置並連結成功（不簽章）。

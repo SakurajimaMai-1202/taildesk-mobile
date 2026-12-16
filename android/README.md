@@ -4,10 +4,10 @@ TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入
 
 ## 現況：在雲端建置過，沒有對主機連過線
 
-- **在 GitHub Actions 的 Linux 機器上建置過**（`.github/workflows/ci.yml`，2026-12-16，提交 `e1e8f53` 和 `21237d4` 的兩輪）：`cargo ndk` 用 NDK 建出 arm64-v8a 和 x86_64 的 `libtr_ffi.so`，
+- **在 GitHub Actions 的 Linux 機器上建置過**（`.github/workflows/ci.yml`，2026-12-16，提交 `e113796` 和 `d4666a9` 的兩輪）：`cargo ndk` 用 NDK 建出 arm64-v8a 和 x86_64 的 `libtr_ffi.so`，
   Gradle 8.9 加 Android Gradle Plugin 8.7.3 讀得懂這裡的設定檔，`testDebugUnitTest` 的 68 個測試通過，`assembleDebug` 組出 debug APK。
 - **沒有對任何主機連過線，也沒有在實體裝置上執行過。** 觸控手勢、解碼、Surface 的切換、螢幕鍵盤、重連，全部沒有實測。
-- **在雲端的模擬器上啟動過**（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，logcat 裡沒有 FATAL。介面重做之後（提交 `d9503ee`）用示範參數把八個畫面各開一次，行程都還在，`testDebugUnitTest` 的 79 個測試通過；截圖在 `docs/showcase/raw/android-*.png`。只確認畫面出得來，沒有人在畫面上實際操作過。
+- **在雲端的模擬器上啟動過**（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，logcat 裡沒有 FATAL。介面重做之後（提交 `0ca23d8`）用示範參數把八個畫面各開一次，行程都還在，`testDebugUnitTest` 的 79 個測試通過；截圖在 `docs/showcase/raw/android-*.png`。只確認畫面出得來，沒有人在畫面上實際操作過。
 - release 版和簽章沒有做過。
 
 雲端建置之前做過的檢查（在版本庫外面做的）：
