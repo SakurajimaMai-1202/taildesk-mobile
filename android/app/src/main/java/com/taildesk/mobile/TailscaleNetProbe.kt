@@ -37,6 +37,29 @@ object TailscaleNetProbe {
         return null
     }
 
+    /**
+     * Wi-Fi 或有線網路上的 IPv4 位址，Direct 模式連區網主機時補給原生那邊當候選位址。
+     * 沒有這樣的網路就回 null。只讀系統已經知道的位址，不對外送任何東西。
+     */
+    fun findLanIpv4(context: Context): String? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        for (network in cm.allNetworks) {
+            val caps = cm.getNetworkCapabilities(network) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+            ) continue
+            val lp = cm.getLinkProperties(network) ?: continue
+            for (la in lp.linkAddresses) {
+                val addr = la.address
+                if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                    return addr.hostAddress
+                }
+            }
+        }
+        return null
+    }
+
     /** 掃描硬體 HEVC 解碼器（排除 c2.android.* 軟解）並對照 TailRemote 合法 level_id */
     fun queryHardwareHevcLevelId(): Int {
         val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
@@ -65,7 +88,8 @@ object TailscaleNetProbe {
 
     fun runFullProbe(context: Context): ProbeReport = ProbeReport(
         vpnTailscaleIp = findTailscaleVpnIpv4(context),
-        rustIfaddrsJson = NativeBridge.probeInterfacesJson(),
+        // 原生那邊配置字串失敗時會回 null
+        rustIfaddrsJson = NativeBridge.probeInterfacesJson() ?: "[]",
         maxHardwareHevcLevelId = queryHardwareHevcLevelId()
     )
 }

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    為什麼整個 App 允許明文 HTTP：
+    Direct 模式的主機只提供 http://<區網或 Tailscale 的 IP>:<埠號>（規格第 4 節），沒有 TLS。
+    Android 的 network security config 只能照「網域名稱」開放明文，不能照 IP 網段開放，
+    而使用者的主機位址在安裝之前無從得知，所以這裡沒辦法寫得更窄。
+
+    實際的限制寫在程式裡（HostEndpoint.parse）：http:// 只接受私有網段
+    （10/8、172.16/12、192.168/16）和 Tailscale 網段（100.64/10）的 IPv4 位址，
+    其他位址和所有主機名稱一律要 https；HTTP 請求也不跟著轉址走（TailRemoteApiClient）。
+    App 裡沒有別的元件會發 HTTP 請求（沒有 WebView、沒有第三方函式庫）。
+
+    HTTPS 只信任系統內建的憑證，不信任使用者自己裝的。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

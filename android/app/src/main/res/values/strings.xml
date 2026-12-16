@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">TailDesk</string>
+
+    <!-- 連線畫面 -->
+    <string name="host_label">主機網址</string>
+    <string name="host_hint">https://… 或 http://區網位址:埠號</string>
+    <string name="token_label">Token（只有 http 的 Direct 模式需要）</string>
+    <string name="token_hint">沒有就留空</string>
+    <string name="connect">連線</string>
+
+    <!-- 連線中的畫面 -->
+    <string name="disconnect">中斷</string>
+    <string name="keyboard">鍵盤</string>
+    <string name="sas">Ctrl+Alt+Del</string>
+    <string name="text_hint">要送到主機的文字</string>
+    <string name="send">送出</string>
+    <string name="key_enter">Enter</string>
+    <string name="key_backspace">退格</string>
+    <string name="remote_screen_description">遠端畫面。單指移動游標，輕點是左鍵，雙指輕點是右鍵，雙指移動是捲動。</string>
+
+    <!-- 網址檢查 -->
+    <string name="problem_empty">請輸入主機網址</string>
+    <string name="problem_malformed">網址格式不對</string>
+    <string name="problem_scheme">只支援 http 和 https</string>
+    <string name="problem_cleartext">http 只能連到區網或 Tailscale 的 IPv4 位址，主機名稱請用 https</string>
+
+    <!-- 狀態 -->
+    <string name="status_connecting">連線中…</string>
+    <string name="status_connected">已連線</string>
+    <string name="status_unstable">連線不穩，等待恢復…</string>
+    <string name="status_reconnecting">連線中斷，%1$s 秒後重新連線（第 %2$d 次）</string>
+    <string name="status_disconnected">已中斷連線</string>
+
+    <!-- 結束的原因 -->
+    <string name="end_need_token">Token 不對或已經失效，請重新輸入</string>
+    <string name="end_too_many_attempts">嘗試次數太多，請過一分鐘再試</string>
+    <string name="end_host_refused">主機拒絕了請求（HTTP %1$d）</string>
+    <string name="end_unreachable">連不到主機，請確認網址和網路。https 的主機要先開啟 Tailscale</string>
+    <string name="end_bad_response">主機的回應讀不懂</string>
+    <string name="end_host_not_ready">主機還沒有開啟螢幕錄製或輔助使用的權限</string>
+    <string name="end_no_display">主機沒有可以用的螢幕</string>
+    <string name="end_no_local_address">找不到可以用的本機網路位址。https 的主機要先連上 Tailscale</string>
+    <string name="end_start_failed">無法建立連線（代碼 %1$d）</string>
+    <string name="end_decoder_failed">這台裝置無法解碼影像（%1$s）</string>
+    <string name="end_engine_failed">連線發生錯誤（%1$s）</string>
+    <string name="end_gave_up">重新連線一直沒有成功，已經停止嘗試</string>
+    <string name="end_closed">連線已經關閉</string>
+    <string name="end_unexpected">發生沒有預期到的錯誤（%1$s）</string>
+
+    <!-- 提示 -->
+    <string name="notice_text_not_typed">有 %1$d 個字元無法在 Linux 主機上輸入</string>
+    <string name="notice_fallback_h264">HEVC 解碼失敗，改用 H.264 重新連線</string>
+    <string name="notice_sas_failed">主機沒有送出 Ctrl+Alt+Del</string>
+    <string name="notice_not_sent">現在沒有連線，沒有送出</string>
+    <string name="notice_unverified_host">主機版本 %1$s 沒有核對過，可能有不相容的地方</string>
+</resources>

@@ -8,6 +8,13 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 
+/**
+ * 主機回了 200 以外的狀態碼。呼叫端看 [status] 決定怎麼辦：401 回到輸入 token，
+ * 其他 4xx 不自動重試，5xx 可以退避後再試。訊息裡只有路徑和狀態碼，沒有網址、token 或回應內文。
+ */
+class HttpStatusException(val path: String, val status: Int) :
+    IllegalStateException("$path HTTP $status")
+
 class TailRemoteApiClient(rawUrl: String) {
     val originHeader: String
     val baseUrl: String
@@ -43,6 +50,8 @@ class TailRemoteApiClient(rawUrl: String) {
             requestMethod = method
             connectTimeout = 5_000
             readTimeout = 5_000
+            // 不跟著轉址走：主機的 API 不會轉址，跟著走只會把 Origin 和請求內文送到別的地方
+            instanceFollowRedirects = false
             // 關鍵：每個請求皆附帶小寫 Origin，防止 macOS / Windows 回 403
             setRequestProperty("Origin", originHeader)
             if (method == "POST") {
@@ -56,19 +65,26 @@ class TailRemoteApiClient(rawUrl: String) {
     fun authenticateIfNeeded(savedToken: String? = extractedToken) {
         if (isTailscaleServe || savedToken.isNullOrBlank()) return
         val conn = openWithOrigin("/api/auth", "POST")
-        val body = JSONObject().put("token", savedToken).toString()
-        conn.outputStream.use { it.write(body.toByteArray()) }
-        val code = conn.responseCode
-        conn.disconnect()
-        if (code != 200) throw IllegalStateException("Auth failed with HTTP $code")
+        try {
+            val body = JSONObject().put("token", savedToken).toString()
+            conn.outputStream.use { it.write(body.toByteArray()) }
+            // 成功與否只看 200，不解析內文；Set-Cookie 由 CookieManager 收下，之後的請求會自動帶回去
+            val code = conn.responseCode
+            if (code != 200) throw HttpStatusException("/api/auth", code)
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun fetchStatus(): HostStatus {
         val conn = openWithOrigin("/api/status", "GET")
-        val code = conn.responseCode
-        if (code != 200) throw IllegalStateException("GET /api/status HTTP $code")
-        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        conn.disconnect()
+        val json = try {
+            val code = conn.responseCode
+            if (code != 200) throw HttpStatusException("/api/status", code)
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
 
         val displays = json.optJSONArray("displays")
         var displayId = ""
@@ -127,19 +143,25 @@ class TailRemoteApiClient(rawUrl: String) {
             }
         }
         val conn = openWithOrigin("/api/offer", "POST")
-        conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-        val code = conn.responseCode
-        if (code != 200) throw IllegalStateException("POST /api/offer HTTP $code")
-        val ans = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        conn.disconnect()
+        val ans = try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+            val code = conn.responseCode
+            if (code != 200) throw HttpStatusException("/api/offer", code)
+            JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
         return ans.getString("sessionID") to ans.getString("sdp")
     }
 
     fun deleteSessionBestEffort(sessionId: String) {
         runCatching {
             val conn = openWithOrigin("/api/sessions/$sessionId", "DELETE")
-            conn.responseCode
-            conn.disconnect()
+            try {
+                conn.responseCode
+            } finally {
+                conn.disconnect()
+            }
         }
     }
 }
