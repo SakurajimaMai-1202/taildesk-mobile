@@ -3,6 +3,7 @@ name = "desktop-smoke"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 tr-proto = { path = "../../crates/tr-proto" }

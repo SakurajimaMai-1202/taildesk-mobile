@@ -1,7 +1,7 @@
 # taildesk-mobile
 
 TailRemote v2.1.0 主機的手機用戶端。核心用 Rust 寫，Android（Kotlin）和 iOS（Swift）各有一層薄殼。
-授權和協定來源見 [NOTICE.md](NOTICE.md)。
+授權是 AGPL-3.0（只有第 3 版，`AGPL-3.0-only`），全文在 [LICENSE](LICENSE)；協定來源和注意事項見 [NOTICE.md](NOTICE.md)。
 
 ## 內容
 

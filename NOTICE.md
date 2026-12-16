@@ -5,10 +5,25 @@ Protocol wire formats, HTTP signaling headers, and host behavioral constraints w
 TailRemote v2.1.0 source documentation and live host testing; this codebase is NOT a clean-room
 reimplementation.
 
-- Core WebRTC engine: `str0m` 0.26.0 and `dimpl` 0.9.0 (MIT OR Apache-2.0).
-- Before any public binary distribution or App Store / Google Play submission, licensing must either
-  comply with AGPL-3.0 distribution terms (subject to store terms review) or obtain a separate
-  commercial/dual license from the upstream author.
+## License of this project
+
+Copyright (C) 2026 taildesk-mobile contributors
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU
+Affero General Public License as published by the Free Software Foundation, version 3 of the License
+only (SPDX identifier `AGPL-3.0-only`). It is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. The full text is in [LICENSE](LICENSE).
+
+- Core WebRTC engine: `str0m` 0.26.0 and `dimpl` 0.9.0 (MIT OR Apache-2.0). The other Rust
+  dependencies resolved in `Cargo.lock` declare permissive licenses in their crates.io metadata
+  (MIT, Apache-2.0, ISC, BSD, Unicode-3.0, Zlib and similar); this was read from the metadata, not
+  from a legal review.
+- Releasing this project under AGPL-3.0 does not settle distribution through app stores. Before any
+  App Store / Google Play submission, the store terms still have to be reviewed against AGPL-3.0
+  (the alternative is a separate commercial/dual license from the upstream author).
+- Anyone who distributes a binary, or lets users interact with a modified version over a network,
+  has to offer the corresponding source under the same license (AGPL-3.0 sections 6 and 13).
 
 ## Timing constants
 
