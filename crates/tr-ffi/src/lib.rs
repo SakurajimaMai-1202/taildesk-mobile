@@ -166,11 +166,18 @@ struct IosCallbackBridge {
     on_event: TrEventCallback,
 }
 
+/// 事件的 detail 轉成 C 字串。中間的 NUL 換成 U+FFFD，事件照樣送出去：
+/// 整個丟掉的話，帶著 NUL 的錯誤訊息會讓 -1 事件消失。
+fn event_detail(text: &str) -> CString {
+    CString::new(text)
+        .or_else(|_| CString::new(text.replace('\0', "\u{fffd}")))
+        .unwrap_or_default()
+}
+
 impl IosCallbackBridge {
     fn emit_event(&self, kind: i32, text: &str) {
-        if let Ok(cstr) = CString::new(text) {
-            (self.on_event)(self.user_data.0, kind, cstr.as_ptr());
-        }
+        let detail = event_detail(text);
+        (self.on_event)(self.user_data.0, kind, detail.as_ptr());
     }
 }
 

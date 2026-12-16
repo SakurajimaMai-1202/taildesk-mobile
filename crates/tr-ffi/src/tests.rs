@@ -136,6 +136,32 @@ fn prepare_gives_both_the_handle_and_the_offer_or_neither() {
 }
 
 #[test]
+fn an_event_whose_detail_holds_a_nul_is_still_delivered() {
+    assert_eq!(event_detail("plain").to_str().unwrap(), "plain");
+    assert_eq!(event_detail("").to_str().unwrap(), "");
+    assert_eq!(event_detail("a\0b\0").to_str().unwrap(), "a\u{fffd}b\u{fffd}");
+
+    let events = Events::default();
+    let mut bridge = IosCallbackBridge {
+        user_data: SendPtr(&events as *const Events as *mut c_void),
+        on_video: ignore_video,
+        on_event: record_event,
+    };
+    bridge.on_error("dtls\0failed".to_string());
+    bridge.on_host_message(InboundHostMessage::CursorShape {
+        cursor: "\0".to_string(),
+        extra: Default::default(),
+    });
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![
+            (event_kind::ERROR, "dtls\u{fffd}failed".to_string()),
+            (event_kind::CURSOR_SHAPE, "\u{fffd}".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn a_null_or_non_utf8_answer_leaves_the_session_startable() {
     let events = Events::default();
     let (handle, offer) = loopback_handle();
