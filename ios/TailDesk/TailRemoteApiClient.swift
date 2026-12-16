@@ -1,5 +1,29 @@
 import Foundation
 
+/// 主機回了 200 以外的狀態。`code` 是錯誤內文的 `code` 欄位（例如 "reverse-control"）。
+/// 判斷錯誤種類只看這兩個，不比對 `error` 的文字（規格第 5 節）。
+struct TailRemoteHttpError: Error, Equatable {
+    let status: Int
+    let code: String?
+}
+
+/// 回了 200 但內容讀不懂
+struct TailRemoteBadResponse: Error {}
+
+/// `/api/status` 裡用得到的欄位。不認得的欄位一律忽略
+struct HostStatus {
+    /// "macos"、"windows"、"linux"，沒有這個欄位時是 "unknown"
+    let platform: String
+    /// 主螢幕的 id，沒有主螢幕就是第一個；主機沒有回報螢幕時是空字串
+    let displayId: String
+    let displayIds: [String]
+    let supportsHevc: Bool
+    /// `update.current`，沒有就是空字串
+    let hostVersion: String
+    /// 螢幕錄製和控制輸入的權限都有。欄位不存在時當成有
+    let permissionsReady: Bool
+}
+
 final class TailRemoteApiClient {
     let baseUrl: String
     let originHeader: String
@@ -8,23 +32,29 @@ final class TailRemoteApiClient {
     private let session: URLSession
 
     init(rawUrl: String) throws {
-        guard var comps = URLComponents(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)),
+        guard let comps = URLComponents(string: rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = comps.scheme?.lowercased(),
-              let host = comps.host?.lowercased() else {
+              scheme == "http" || scheme == "https",
+              let host = comps.host?.lowercased(),
+              !host.isEmpty else {
             throw NSError(domain: "TailDesk", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
         }
+        // Windows 主機比對 Origin 時分大小寫，所以連線用的網址和 Origin 都用小寫的同一份（規格 4.3）
         let portStr = comps.port.map { ":\($0)" } ?? ""
-        self.originHeader = "\(scheme)://\(host)\(portStr)"
-        self.baseUrl = self.originHeader
+        // URLComponents 給的 IPv6 位址沒有中括號，組回網址時要補上
+        let hostPart = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
+        let origin = "\(scheme)://\(hostPart)\(portStr)"
+        self.originHeader = origin
+        self.baseUrl = origin
         self.isTailscaleServe = (scheme == "https")
         self.extractedToken = comps.queryItems?.first(where: { $0.name.caseInsensitiveCompare("token") == .orderedSame })?.value
 
+        // Cookie 只放在這個 session 的記憶體裡，不落地。它的值等同權杖（規格 4.2）
         let cfg = URLSessionConfiguration.ephemeral
         cfg.httpCookieAcceptPolicy = .always
         cfg.httpShouldSetCookies = true
         cfg.timeoutIntervalForRequest = 5.0
         self.session = URLSession(configuration: cfg)
-        comps.query = nil
     }
 
     private func makeRequest(path: String, method: String, jsonBody: [String: Any]? = nil) throws -> URLRequest {
@@ -35,6 +65,8 @@ final class TailRemoteApiClient {
         req.httpMethod = method
         // 強制附加小寫 Origin 標頭
         req.setValue(originHeader, forHTTPHeaderField: "Origin")
+        // Linux 主機的 Cookie 是 SameSite=Strict：明講這是同站請求，Cookie 才一定會帶上
+        req.mainDocumentURL = url
         if let body = jsonBody {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -42,36 +74,58 @@ final class TailRemoteApiClient {
         return req
     }
 
+    /// 送出請求。200 回內文，其他狀態丟 `TailRemoteHttpError`，連不到時丟 `URLError`
+    private func send(_ req: URLRequest) async throws -> Data {
+        let (data, resp) = try await session.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw TailRemoteBadResponse()
+        }
+        guard http.statusCode == 200 else {
+            let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            throw TailRemoteHttpError(status: http.statusCode, code: body?["code"] as? String)
+        }
+        return data
+    }
+
+    /// Direct 模式用權杖換 Cookie。Serve 模式或沒有權杖時不做事。
+    /// 成功與否只看 HTTP 200，不解析內文（三個平台的內文不一樣）。
     func authenticateIfNeeded(token: String? = nil) async throws {
         guard !isTailscaleServe, let secret = token ?? extractedToken, !secret.isEmpty else { return }
         let req = try makeRequest(path: "/api/auth", method: "POST", jsonBody: ["token": secret])
-        let (_, resp) = try await session.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else {
-            throw NSError(domain: "TailDesk", code: 401, userInfo: [NSLocalizedDescriptionKey: "Token rejected"])
-        }
+        _ = try await send(req)
     }
 
-    func fetchStatus() async throws -> (platform: String, displayId: String, supportsHevc: Bool) {
+    func fetchStatus() async throws -> HostStatus {
         let req = try makeRequest(path: "/api/status", method: "GET")
-        let (data, resp) = try await session.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200,
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw NSError(domain: "TailDesk", code: 500)
+        let data = try await send(req)
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw TailRemoteBadResponse()
         }
         let platform = (json["platform"] as? String) ?? "unknown"
         let displays = (json["displays"] as? [[String: Any]]) ?? []
         let primary = displays.first(where: { ($0["primary"] as? Bool) == true }) ?? displays.first
         let displayId = (primary?["id"] as? String) ?? ""
+        let displayIds = displays.compactMap { $0["id"] as? String }
         let codecs = (json["codecs"] as? [String]) ?? []
         let hevc = codecs.contains(where: { $0.caseInsensitiveCompare("H265") == .orderedSame })
-        return (platform, displayId, hevc)
+        let version = ((json["update"] as? [String: Any])?["current"] as? String) ?? ""
+        let recording = (json["screenRecording"] as? Bool) ?? true
+        let accessibility = (json["accessibility"] as? Bool) ?? true
+        return HostStatus(
+            platform: platform,
+            displayId: displayId,
+            displayIds: displayIds,
+            supportsHevc: hevc,
+            hostVersion: version,
+            permissionsReady: recording && accessibility
+        )
     }
 
     func sendOffer(sdp: String, displayId: String, hevcLevel: UInt8, maxW: Int, maxH: Int) async throws -> (sessionId: String, answerSdp: String) {
         var body: [String: Any] = [
             "sdp": sdp,
             "displayID": displayId,
-            "fps": 60,
+            "fps": SessionPolicy.offerFps,
             "audio": false,
             "showCursor": false,
             "maxBitrateMbps": 25,
@@ -84,19 +138,22 @@ final class TailRemoteApiClient {
         } else {
             body["codec"] = "H264"
         }
-        let req = try makeRequest(path: "/api/offer", method: "POST", jsonBody: body)
-        let (data, resp) = try await session.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200,
-              let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        var req = try makeRequest(path: "/api/offer", method: "POST", jsonBody: body)
+        // 主機要先把擷取和編碼器開起來才會回 answer，給它比其他請求多一點時間
+        req.timeoutInterval = 15.0
+        let data = try await send(req)
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let sid = json["sessionID"] as? String,
               let ans = json["sdp"] as? String else {
-            throw NSError(domain: "TailDesk", code: 502)
+            throw TailRemoteBadResponse()
         }
         return (sid, ans)
     }
 
+    /// 關掉主機上的工作階段。送出去就不管結果：主機自己也會在斷線後回收（規格 6.2）
     func deleteSession(sessionId: String) {
-        guard let req = try? makeRequest(path: "/api/sessions/\(sessionId)", method: "DELETE") else { return }
+        let escaped = sessionId.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? sessionId
+        guard let req = try? makeRequest(path: "/api/sessions/\(escaped)", method: "DELETE") else { return }
         session.dataTask(with: req).resume()
     }
 }

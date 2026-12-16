@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>$(DEVELOPMENT_LANGUAGE)</string>
+    <key>CFBundleDisplayName</key>
+    <string>TailDesk</string>
+    <key>CFBundleExecutable</key>
+    <string>$(EXECUTABLE_NAME)</string>
+    <key>CFBundleIdentifier</key>
+    <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$(PRODUCT_NAME)</string>
+    <key>CFBundlePackageType</key>
+    <string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+    </dict>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <key>UISupportedInterfaceOrientations~ipad</key>
+    <array>
+        <string>UIInterfaceOrientationPortrait</string>
+        <string>UIInterfaceOrientationPortraitUpsideDown</string>
+        <string>UIInterfaceOrientationLandscapeLeft</string>
+        <string>UIInterfaceOrientationLandscapeRight</string>
+    </array>
+    <!--
+        App Transport Security：只開「區域網路」這一項，其餘維持預設（一律要 HTTPS）。
+        Direct 模式是對 http://位址:連接埠 發請求，預設會被擋。照 Apple 的說明，NSAllowsLocalNetworking
+        放行的是 IP 位址、沒有網域的主機名稱和 .local 名稱（沒有在裝置上驗證過，尤其是 Tailscale 的
+        100.x 位址）；有完整網域名稱的 http:// 網址仍然會被擋，所以 Direct 模式請填 IP 位址。
+        沒有用 NSAllowsArbitraryLoads，也沒有列任何例外網域。Serve 模式是 HTTPS，不需要例外。
+    -->
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
+    <!--
+        Direct 模式會連到同一個區域網路上的主機（HTTP 信令和 UDP 影像），iOS 會問使用者要不要允許，
+        這段文字就是那個詢問視窗的說明。經由 Tailscale 連線不需要這個權限。沒有用 Bonjour。
+    -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>用 Direct 模式連到同一個區域網路上的主機時，需要存取區域網路來傳送畫面和操作。</string>
+</dict>
+</plist>

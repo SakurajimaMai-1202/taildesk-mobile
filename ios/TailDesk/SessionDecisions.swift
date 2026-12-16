@@ -1,0 +1,445 @@
+import CoreGraphics
+import Foundation
+
+// 這個檔案只放「遇到什麼事、下一步做什麼」的判斷，不碰 UIKit、不碰網路、也不呼叫 C 函式，
+// 所以可以直接編進測試（ios/TailDeskTests/SessionDecisionsTests.swift）。
+// 實際動手的是 SessionController。
+
+/// Rust 核心回報的事件。數字是 `include/taildesk_ffi.h` 的 TR_EVENT_*，兩邊要一致。
+enum CoreEvent: Equatable {
+    /// -1：引擎錯誤，工作階段已經結束
+    case error(String)
+    /// 1：連上了，或斷線後在寬限時間內恢復
+    case connected
+    /// 2：ICE 回報斷線，可能自己恢復，工作階段還在
+    case disconnected
+    /// 3：游標形狀（CSS 游標名稱）
+    case cursorShape(String)
+    /// 4：主機的螢幕配置變了
+    case displayChanged
+    /// 5、6：Ctrl+Alt+Del 有沒有送成
+    case sasResult(ok: Bool)
+    /// 7：連線沒了，工作階段已經結束
+    case connectionLost
+    /// 8：有字元送不出去（主機是 Linux）。數量讀不懂時是 0
+    case textNotSent(count: Int)
+    /// 9：畫面大小
+    case videoSize(width: Int, height: Int)
+    /// 10：主機有沒有把游標畫進畫面
+    case cursorEmbedded(Bool)
+    /// 不認得的數字，或 detail 讀不懂
+    case unknown(kind: Int32)
+
+    static func parse(kind: Int32, detail: String) -> CoreEvent {
+        switch kind {
+        case -1:
+            return .error(detail)
+        case 1:
+            return .connected
+        case 2:
+            return .disconnected
+        case 3:
+            return .cursorShape(detail.isEmpty ? "default" : detail)
+        case 4:
+            return .displayChanged
+        case 5:
+            return .sasResult(ok: true)
+        case 6:
+            return .sasResult(ok: false)
+        case 7:
+            return .connectionLost
+        case 8:
+            let count = Int(detail.trimmingCharacters(in: .whitespaces)) ?? 0
+            return .textNotSent(count: max(0, count))
+        case 9:
+            guard let size = parseVideoSize(detail) else { return .unknown(kind: kind) }
+            return .videoSize(width: size.width, height: size.height)
+        case 10:
+            return .cursorEmbedded(detail == "1")
+        default:
+            return .unknown(kind: kind)
+        }
+    }
+
+    /// "寬x高"，兩個都要是正整數
+    static func parseVideoSize(_ detail: String) -> (width: Int, height: Int)? {
+        let parts = detail.split(separator: "x", omittingEmptySubsequences: false)
+        guard parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w > 0, h > 0 else {
+            return nil
+        }
+        return (w, h)
+    }
+}
+
+/// 給使用者看的訊息
+enum UserNotice: Equatable {
+    case invalidAddress
+    case tokenRequired
+    case forbidden
+    case displayNotFound
+    case reverseControl
+    case hostBusy
+    case rejected(status: Int)
+    case hostPermissionsMissing
+    case noDisplay
+    case cannotDecode
+    case gaveUpReconnecting
+    case connectFailed(detail: String)
+    case noLocalInterface(tailscale: Bool)
+    case textNotSent(count: Int)
+    case sasSent
+    case sasFailed
+    case hevcFallback
+    case untestedHostVersion(String)
+
+    var text: String {
+        switch self {
+        case .invalidAddress:
+            return "網址格式不對，要以 http:// 或 https:// 開頭"
+        case .tokenRequired:
+            return "主機要求權杖，或權杖已經失效，請重新輸入"
+        case .forbidden:
+            return "主機拒絕連線（403）。請確認網址和主機顯示的一樣，而且不是經由 Funnel 連入"
+        case .displayNotFound:
+            return "主機上找不到要連的螢幕"
+        case .reverseControl:
+            return "主機正在控制另一台電腦，現在不能連線"
+        case .hostBusy:
+            return "主機的連線數已滿，或權杖錯誤次數太多，請稍後再試"
+        case .rejected(let status):
+            return "主機不接受這次連線（HTTP \(status)）"
+        case .hostPermissionsMissing:
+            return "主機還沒有螢幕錄製或控制輸入的權限，請先在主機上開啟"
+        case .noDisplay:
+            return "主機沒有回報任何螢幕"
+        case .cannotDecode:
+            return "這台裝置解不出主機送來的畫面"
+        case .gaveUpReconnecting:
+            return "重新連線一直沒有成功，已經停止。請檢查網路後再連一次"
+        case .connectFailed(let detail):
+            return detail.isEmpty ? "連線失敗" : "連線失敗：\(detail)"
+        case .noLocalInterface(let tailscale):
+            return tailscale
+                ? "找不到 Tailscale 的位址，請確認這台裝置的 Tailscale 已經連線"
+                : "找不到可以用的網路介面"
+        case .textNotSent(let count):
+            return count > 0
+                ? "有 \(count) 個字元無法在 Linux 主機上輸入（Linux 主機只能輸入美式鍵盤打得出來的字元）"
+                : "有些字元無法在 Linux 主機上輸入（Linux 主機只能輸入美式鍵盤打得出來的字元）"
+        case .sasSent:
+            return "已送出 Ctrl+Alt+Del"
+        case .sasFailed:
+            return "主機沒有送出 Ctrl+Alt+Del"
+        case .hevcFallback:
+            return "這台裝置解不出 HEVC，改用 H.264 重新連線"
+        case .untestedHostVersion(let version):
+            return "主機版本 \(version) 沒有測試過，可能不相容"
+        }
+    }
+}
+
+/// 一次連線嘗試、或一個進行中的工作階段，為什麼沒了
+enum AttemptFailure: Equatable {
+    case invalidAddress
+    /// 主機回了 200 以外的狀態；code 是錯誤內文的 `code` 欄位
+    case http(status: Int, code: String?)
+    /// 連不到主機、逾時
+    case network
+    /// 回了 200 但內容讀不懂
+    case badResponse
+    /// `/api/status` 說主機沒有螢幕錄製或控制輸入的權限
+    case hostNotReady
+    case noDisplay
+    /// `tr_session_prepare` 沒有給 handle 或 offer（多半是沒有可用的網路介面）
+    case prepareFailed(tailscaleRequired: Bool)
+    /// `tr_session_start_ios` 的回傳值不是 0
+    case startFailed(code: Int32)
+    /// 啟動之後一直沒有連上
+    case connectTimeout
+    /// 事件 -1
+    case engineError(String)
+    /// 事件 7
+    case connectionLost
+}
+
+/// 連線嘗試失敗、或工作階段結束之後要做什麼
+enum NextStep: Equatable {
+    /// 等 `afterMs` 毫秒之後做第 `attempt` 次重連（從 0 算）
+    case retry(afterMs: Int64, attempt: UInt32)
+    /// 螢幕不見了：馬上重讀 `/api/status` 再試一次，不算進重連次數
+    case retryNowAfterStatusRefresh
+    /// 回到輸入權杖
+    case askForToken(UserNotice)
+    /// 停下來，把訊息給使用者
+    case stop(UserNotice)
+}
+
+/// 判斷下一步時要看的現況
+struct SessionSituation: Equatable {
+    /// Direct 模式（http://）。Serve 模式（https://）是 false
+    var isDirectMode: Bool
+    /// 按下連線之後有沒有成功解出過畫面。有的話失敗才會自動重連
+    var everEstablished: Bool
+    /// 上一次成功之後已經排過幾次重連
+    var reconnectAttempt: UInt32
+    /// 「螢幕不見了就重讀 status 再試」這一次機會用掉了沒
+    var displayRetryUsed: Bool
+}
+
+/// 解碼失敗之後要做什麼
+enum DecodeFailureStep: Equatable {
+    /// DELETE 這個工作階段，改用 H.264 重新 offer。整個連線只做一次
+    case fallbackToH264
+    /// 留在原地，跟主機要一張關鍵幀
+    case requestKeyframe
+    case stop(UserNotice)
+}
+
+/// 核心的事件對應到哪一種處理
+enum EventEffect: Equatable {
+    case showConnected
+    case showUnstable
+    /// 工作階段已經結束，要收掉並決定要不要重連
+    case sessionEnded(AttemptFailure)
+    case setCursorShape(String)
+    case setCursorEmbedded(Bool)
+    case setVideoSize(width: Int, height: Int)
+    case refreshHostStatus
+    case notify(UserNotice)
+    case ignore
+}
+
+/// 主機的螢幕配置變了、重讀 status 之後要做什麼
+enum DisplayChangeStep: Equatable {
+    case keepSession
+    /// 正在看的螢幕不見了：關掉這個工作階段，用新的主螢幕重新 offer
+    case reoffer
+}
+
+struct SessionPolicy {
+    /// 第 attempt 次重連（從 0 算）之前要等幾毫秒；負數代表不要再試。
+    /// App 裡接的是 `tr_reconnect_delay_ms`，測試裡換成假的。
+    typealias ReconnectDelay = (_ attempt: UInt32, _ isDirectMode: Bool) -> Int64
+
+    let reconnectDelayMs: ReconnectDelay
+
+    /// 還沒解出任何畫面時，連續解碼失敗幾次就放棄。自己取的值，沒有在裝置上量過
+    static let maxDecodeFailuresWithoutPicture = 3
+
+    /// 跟這份程式核對過的主機版本（規格第 1 節）
+    static let verifiedHostVersion = "2.1.0"
+
+    /// 規格 5.2 的 fps 只能是 30、60、90、120；這裡固定要 60
+    static let offerFps = 60
+
+    // MARK: 事件
+
+    func effect(of event: CoreEvent) -> EventEffect {
+        switch event {
+        case .connected:
+            return .showConnected
+        case .disconnected:
+            return .showUnstable
+        case .error(let message):
+            return .sessionEnded(.engineError(message))
+        case .connectionLost:
+            return .sessionEnded(.connectionLost)
+        case .cursorShape(let name):
+            return .setCursorShape(name)
+        case .cursorEmbedded(let embedded):
+            return .setCursorEmbedded(embedded)
+        case .videoSize(let width, let height):
+            return .setVideoSize(width: width, height: height)
+        case .displayChanged:
+            return .refreshHostStatus
+        case .sasResult(let ok):
+            return .notify(ok ? .sasSent : .sasFailed)
+        case .textNotSent(let count):
+            return .notify(.textNotSent(count: count))
+        case .unknown:
+            return .ignore
+        }
+    }
+
+    // MARK: 失敗之後
+
+    func nextStep(after failure: AttemptFailure, situation: SessionSituation) -> NextStep {
+        switch failure {
+        case .invalidAddress:
+            return .stop(.invalidAddress)
+        case .hostNotReady:
+            return .stop(.hostPermissionsMissing)
+        case .noDisplay:
+            return .stop(.noDisplay)
+        case .http(let status, let code):
+            switch status {
+            case 401:
+                // 不自動重試錯的權杖（規格 4.2）
+                return .askForToken(.tokenRequired)
+            case 403:
+                return .stop(.forbidden)
+            case 404:
+                return situation.displayRetryUsed ? .stop(.displayNotFound) : .retryNowAfterStatusRefresh
+            case 409:
+                return .stop(code == "reverse-control" ? .reverseControl : .hostBusy)
+            case 429:
+                return .stop(.hostBusy)
+            case 400..<500:
+                return .stop(.rejected(status: status))
+            default:
+                return transientStep(failure, situation)
+            }
+        case .network, .badResponse, .prepareFailed, .startFailed, .connectTimeout, .engineError, .connectionLost:
+            return transientStep(failure, situation)
+        }
+    }
+
+    /// 可能自己好起來的失敗：成功過就照排程重連，第一次就失敗則直接告訴使用者
+    private func transientStep(_ failure: AttemptFailure, _ situation: SessionSituation) -> NextStep {
+        guard situation.everEstablished else {
+            return .stop(firstAttemptNotice(failure))
+        }
+        let delay = reconnectDelayMs(situation.reconnectAttempt, situation.isDirectMode)
+        if delay < 0 {
+            return .stop(.gaveUpReconnecting)
+        }
+        return .retry(afterMs: delay, attempt: situation.reconnectAttempt)
+    }
+
+    private func firstAttemptNotice(_ failure: AttemptFailure) -> UserNotice {
+        switch failure {
+        case .prepareFailed(let tailscaleRequired):
+            return .noLocalInterface(tailscale: tailscaleRequired)
+        case .network:
+            return .connectFailed(detail: "連不到主機")
+        case .badResponse:
+            return .connectFailed(detail: "主機的回應讀不懂")
+        case .http(let status, _):
+            return .connectFailed(detail: "主機回應 HTTP \(status)")
+        case .startFailed(let code):
+            return .connectFailed(detail: "無法啟動工作階段（\(code)）")
+        case .connectTimeout:
+            return .connectFailed(detail: "等不到主機的回應。Direct 模式請確認已允許這個 App 使用區域網路")
+        case .engineError(let message):
+            return .connectFailed(detail: message)
+        case .connectionLost:
+            return .connectFailed(detail: "還沒看到畫面連線就中斷了")
+        case .invalidAddress, .hostNotReady, .noDisplay:
+            return .connectFailed(detail: "")
+        }
+    }
+
+    // MARK: 解碼失敗
+
+    /// - Parameters:
+    ///   - isHevc: 解不出來的那一張是不是 HEVC
+    ///   - hevcFallbackUsed: 這次連線是不是已經退過一次 H.264
+    ///   - failuresWithoutPicture: 這個工作階段還沒解出任何畫面，到這一次為止失敗了幾次
+    func stepAfterDecodeFailure(isHevc: Bool, hevcFallbackUsed: Bool, failuresWithoutPicture: Int) -> DecodeFailureStep {
+        if isHevc && !hevcFallbackUsed {
+            return .fallbackToH264
+        }
+        if failuresWithoutPicture >= SessionPolicy.maxDecodeFailuresWithoutPicture {
+            return .stop(.cannotDecode)
+        }
+        return .requestKeyframe
+    }
+
+    // MARK: 螢幕配置變了
+
+    func stepAfterDisplayChange(currentDisplayId: String, availableDisplayIds: [String]) -> DisplayChangeStep {
+        // 主機沒有回報任何螢幕時不動：下一次重連自然會處理
+        if availableDisplayIds.isEmpty || availableDisplayIds.contains(currentDisplayId) {
+            return .keepSession
+        }
+        return .reoffer
+    }
+
+    // MARK: 主機
+
+    /// 跟 Rust 那邊 `HostPlatform::from_status` 同一個規則：去掉前後空白、不分大小寫
+    static func isWindowsHost(platform: String) -> Bool {
+        platform.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("windows") == .orderedSame
+    }
+
+    static func hostVersionNotice(_ version: String) -> UserNotice? {
+        let trimmed = version.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty || trimmed == verifiedHostVersion || trimmed == "v" + verifiedHostVersion {
+            return nil
+        }
+        return .untestedHostVersion(trimmed)
+    }
+
+    // MARK: 編碼格式和大小
+
+    /// HEVC Main tier 各 level 的上限（ITU-T H.265 表 A.8、A.9）：一張畫面的亮度取樣數、每秒亮度取樣數。
+    /// 只列到 5.1；規格 5.2 的合法值還有更高的，這裡不用。
+    private static let hevcLevels: [(id: UInt8, maxLumaPs: Int, maxLumaSr: Int)] = [
+        (93, 983_040, 33_177_600),      // 3.1
+        (120, 2_228_224, 66_846_720),   // 4
+        (123, 2_228_224, 133_693_440),  // 4.1
+        (150, 8_912_896, 267_386_880),  // 5
+        (153, 8_912_896, 534_773_760)   // 5.1
+    ]
+
+    /// 給 `tr_session_prepare` 和 offer 的 `hevcLevel` 用的同一個值；0 代表只用 H.264。
+    ///
+    /// 取「裝得下要求的寬、高、fps」的最低 level，最高到 5.1。這是照要求的畫面大小推的，
+    /// 不是問出來的解碼器能力（iOS 沒有查最高 level 的 API），沒有在裝置上驗證過。
+    static func hevcLevelId(
+        hostSupportsHevc: Bool,
+        deviceHasHardwareHevc: Bool,
+        forceH264: Bool,
+        width: Int,
+        height: Int,
+        fps: Int
+    ) -> UInt8 {
+        guard hostSupportsHevc, deviceHasHardwareHevc, !forceH264, width > 0, height > 0, fps > 0 else {
+            return 0
+        }
+        let pixels = width * height
+        let pixelsPerSecond = pixels * fps
+        for level in hevcLevels where pixels <= level.maxLumaPs && pixelsPerSecond <= level.maxLumaSr {
+            return level.id
+        }
+        return hevcLevels[hevcLevels.count - 1].id
+    }
+
+    /// offer 的 maxWidth、maxHeight：螢幕的實體像素，長邊當寬（遠端桌面多半是橫的），
+    /// 夾在主機接受的 320 到 16384 之間，取偶數。
+    static func offerPixelSize(nativeWidth: Int, nativeHeight: Int) -> (width: Int, height: Int) {
+        func fit(_ value: Int) -> Int {
+            (min(16384, max(320, value)) / 2) * 2
+        }
+        return (fit(max(nativeWidth, nativeHeight)), fit(min(nativeWidth, nativeHeight)))
+    }
+}
+
+/// 觸控板式游標的座標。游標位置是相對於「影像畫面」的比例（0 到 1），不是相對於 View。
+enum TrackpadCursor {
+    /// 手指一次移動的距離（點）換成放大倍率。數值是原本就有的
+    static func gain(distance: CGFloat) -> CGFloat {
+        min(2.6, 1.0 + distance / 16.0)
+    }
+
+    /// 手指移動 (dx, dy) 點之後的游標位置。`pictureSize` 是畫面在 View 裡佔的大小（點）；
+    /// 還不知道畫面大小時傳整個 View 的大小。
+    static func advance(_ cursor: CGPoint, dx: CGFloat, dy: CGFloat, pictureSize: CGSize) -> CGPoint {
+        guard pictureSize.width > 0, pictureSize.height > 0, dx.isFinite, dy.isFinite else {
+            return cursor
+        }
+        let g = gain(distance: hypot(dx, dy))
+        return CGPoint(
+            x: min(1.0, max(0.0, cursor.x + (dx * g) / pictureSize.width)),
+            y: min(1.0, max(0.0, cursor.y + (dy * g) / pictureSize.height))
+        )
+    }
+
+    /// 游標在 View 上要畫在哪裡
+    static func position(of cursor: CGPoint, in pictureRect: CGRect) -> CGPoint {
+        CGPoint(
+            x: pictureRect.minX + cursor.x * pictureRect.width,
+            y: pictureRect.minY + cursor.y * pictureRect.height
+        )
+    }
+}

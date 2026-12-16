@@ -1,0 +1,77 @@
+# XcodeGen 專案描述。產生專案：在 ios/ 目錄執行 `xcodegen generate`。
+# 這份檔案沒有在 Mac 上跑過，細節見 README.md。
+name: TailDesk
+options:
+  bundleIdPrefix: com.example
+  deploymentTarget:
+    iOS: "15.0"
+  developmentLanguage: zh-Hant
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+
+targets:
+  TailDesk:
+    type: application
+    platform: iOS
+    sources:
+      - path: TailDesk
+    settings:
+      base:
+        # 佔位用的識別碼；簽署用的 team 請在 Xcode 裡自己選，不要寫進這個檔案
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.taildesk
+        INFOPLIST_FILE: TailDesk/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_OBJC_BRIDGING_HEADER: TailDesk/TailDesk-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(inherited)
+          - $(SRCROOT)/../include
+        # Rust 核心的靜態函式庫。同一個目錄裡還有 libtr_ffi.dylib（crate 同時產生兩種），
+        # 用 -ltr_ffi 會先挑到 dylib，所以直接寫 .a 的完整路徑。
+        TR_FFI_LIB_DIR: $(SRCROOT)/../target/aarch64-apple-ios/release
+        "TR_FFI_LIB_DIR[sdk=iphonesimulator*]": $(SRCROOT)/../target/aarch64-apple-ios-sim/release
+        # 模擬器只準備 arm64 的函式庫（Apple 晶片的 Mac）
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        # -lresolv 和 -liconv 是照 Rust 標準函式庫在 Apple 平台常見的需求寫的，沒有實際連結過。
+        # 正確的清單用這個指令看：
+        #   cargo rustc -p tr-ffi --release --target aarch64-apple-ios --crate-type staticlib -- --print native-static-libs
+        OTHER_LDFLAGS:
+          - $(inherited)
+          - $(TR_FFI_LIB_DIR)/libtr_ffi.a
+          - -lresolv
+          - -liconv
+    dependencies:
+      # Rust 標準函式庫取亂數會用到；UIKit、AVFoundation、VideoToolbox、CoreMedia 由 Swift 的 import 自動連結
+      - sdk: Security.framework
+
+  # 只測 SessionDecisions.swift 的判斷，不需要 App 也不需要 Rust 函式庫
+  TailDeskTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TailDeskTests
+      - path: TailDesk/SessionDecisions.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.taildesk.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  TailDesk:
+    build:
+      targets:
+        TailDesk: all
+    run:
+      config: Debug
+  TailDeskTests:
+    build:
+      targets:
+        TailDeskTests: [test]
+    test:
+      config: Debug
+      targets:
+        - TailDeskTests
