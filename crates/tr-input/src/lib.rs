@@ -1,8 +1,11 @@
+pub mod text_keys;
+
 use std::collections::{BTreeSet, VecDeque};
 use std::time::{Duration, Instant};
+use tr_proto::signaling::HostPlatform;
 use tr_proto::wire::{
-    MouseButton, OP_MOUSE_MOVE, next_monotonic_seq, pack_key, pack_mouse_button, pack_mouse_move,
-    pack_sas_json, pack_text_chunks, pack_wheel,
+    MOD_CAPS_LOCK, MOD_SHIFT, MouseButton, OP_MOUSE_MOVE, next_monotonic_seq, pack_key,
+    pack_mouse_button, pack_mouse_move, pack_sas_json, pack_text_chunks, pack_wheel,
 };
 
 #[derive(Debug, Clone)]
@@ -32,6 +35,7 @@ pub struct InputGateway {
     settle_deadline: Option<Instant>,
 
     pending_wheel: Option<PendingWheel>,
+    host_platform: HostPlatform,
     pub reliable_queue: VecDeque<ReliablePacket>,
     pub unreliable_move_slot: Option<[u8; 10]>,
 }
@@ -56,9 +60,19 @@ impl InputGateway {
             unreliable_since_reliable_pos: false,
             settle_deadline: None,
             pending_wheel: None,
+            host_platform: HostPlatform::Unknown,
             reliable_queue: VecDeque::with_capacity(64),
             unreliable_move_slot: None,
         }
+    }
+
+    /// 主機平台（來自 `/api/status` 的 `platform`）。決定文字輸入走 JSON `text` 還是按鍵事件
+    pub fn set_host_platform(&mut self, platform: HostPlatform) {
+        self.host_platform = platform;
+    }
+
+    pub fn host_platform(&self) -> HostPlatform {
+        self.host_platform
     }
 
     pub fn set_modifiers(&mut self, mods: u8) {
@@ -212,8 +226,18 @@ impl InputGateway {
         }
     }
 
-    /// 輸入法組字直出（僅 macOS / Windows Host 支援）
-    pub fn on_text_input(&mut self, text: &str) {
+    /// 輸入法或軟鍵盤打出來的文字。回傳「沒辦法送出去的字元數」，呼叫端要拿去告訴使用者。
+    ///
+    /// macOS、Windows（以及不知道平台時）走 JSON `text`，一律回 0。
+    /// Linux 主機不處理 `text`，改成一個字元一組按鍵事件；對不到實體鍵的字元
+    /// （中日韓文字、表情符號等）送不出去，會算進回傳值。
+    pub fn on_text_input(&mut self, text: &str) -> u32 {
+        if text.is_empty() {
+            return 0;
+        }
+        if !self.host_platform.handles_text_message() {
+            return self.type_text_as_keys(text);
+        }
         self.flush_pending_wheel_now();
         self.emit_move_barrier_if_needed();
         for json_chunk in pack_text_chunks(text) {
@@ -222,6 +246,75 @@ impl InputGateway {
                 bytes: json_chunk.into_bytes(),
             });
         }
+        0
+    }
+
+    /// 合成按鍵：只進佇列，不動 `pressed_keys`（按下和放開一定成對排進去）
+    fn push_synthetic_key(&mut self, down: bool, mods: u8, code: &str) {
+        if let Some(pkt) = pack_key(down, mods, false, code) {
+            self.reliable_queue.push_back(ReliablePacket {
+                is_binary: true,
+                bytes: pkt,
+            });
+        }
+    }
+
+    /// 把文字換成按鍵事件（假設主機是美式鍵盤配置）。
+    /// 打字期間先放開使用者按著的修飾鍵，打完再按回去，`active_mods` 不變。
+    fn type_text_as_keys(&mut self, text: &str) -> u32 {
+        let mut plan = Vec::new();
+        let mut unsent = 0u32;
+        let mut chars = text.chars().peekable();
+        while let Some(ch) = chars.next() {
+            // CRLF 只算一個 Enter
+            if ch == '\r' && chars.peek() == Some(&'\n') {
+                continue;
+            }
+            match text_keys::us_key_for_char(ch) {
+                Some(key) => plan.push((key, ch.is_ascii_alphabetic())),
+                None => unsent = unsent.saturating_add(1),
+            }
+        }
+        if plan.is_empty() {
+            return unsent;
+        }
+
+        self.flush_pending_wheel_now();
+        self.emit_move_barrier_if_needed();
+
+        let saved_mods = self.active_mods;
+        let caps = saved_mods & MOD_CAPS_LOCK;
+        let held_modifiers: Vec<String> = self
+            .pressed_keys
+            .iter()
+            .filter(|code| text_keys::is_modifier_code(code))
+            .cloned()
+            .collect();
+        for code in &held_modifiers {
+            self.push_synthetic_key(false, caps, code);
+        }
+
+        let mut shift_down = false;
+        for (key, is_letter) in plan {
+            // CapsLock 開著時字母的大小寫會反過來，所以 Shift 也要反過來
+            let want_shift = if is_letter && caps != 0 { !key.shift } else { key.shift };
+            if want_shift != shift_down {
+                shift_down = want_shift;
+                let mods = if shift_down { caps | MOD_SHIFT } else { caps };
+                self.push_synthetic_key(shift_down, mods, text_keys::SHIFT_CODE);
+            }
+            let mods = if shift_down { caps | MOD_SHIFT } else { caps };
+            self.push_synthetic_key(true, mods, key.code);
+            self.push_synthetic_key(false, mods, key.code);
+        }
+        if shift_down {
+            self.push_synthetic_key(false, caps, text_keys::SHIFT_CODE);
+        }
+
+        for code in &held_modifiers {
+            self.push_synthetic_key(true, saved_mods, code);
+        }
+        unsent
     }
 
     /// Windows Ctrl+Alt+Del (SAS)
@@ -305,7 +398,143 @@ impl InputGateway {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_proto::wire::{OP_KEY_DOWN, OP_MOUSE_UP, is_seq_newer};
+    use tr_proto::wire::{MOD_CTRL, OP_KEY_DOWN, OP_KEY_UP, OP_MOUSE_UP, is_seq_newer};
+
+    /// 把佇列裡的按鍵封包讀回 (按下?, 修飾鍵, code)
+    fn key_events(gw: &InputGateway) -> Vec<(bool, u8, String)> {
+        gw.reliable_queue
+            .iter()
+            .filter(|p| p.is_binary && (p.bytes[0] == OP_KEY_DOWN || p.bytes[0] == OP_KEY_UP))
+            .map(|p| {
+                let n = p.bytes[3] as usize;
+                assert_eq!(p.bytes.len(), 4 + n);
+                (
+                    p.bytes[0] == OP_KEY_DOWN,
+                    p.bytes[1],
+                    String::from_utf8(p.bytes[4..].to_vec()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn ev(down: bool, mods: u8, code: &str) -> (bool, u8, String) {
+        (down, mods, code.to_string())
+    }
+
+    #[test]
+    fn text_goes_out_as_json_unless_the_host_is_linux() {
+        for platform in [HostPlatform::Unknown, HostPlatform::MacOs, HostPlatform::Windows] {
+            let mut gw = InputGateway::new();
+            gw.set_host_platform(platform);
+            assert_eq!(gw.on_text_input("aB測"), 0);
+            assert_eq!(gw.reliable_queue.len(), 1);
+            assert!(!gw.reliable_queue[0].is_binary);
+            assert_eq!(gw.reliable_queue[0].bytes, r#"{"type":"text","text":"aB測"}"#.as_bytes());
+        }
+    }
+
+    #[test]
+    fn linux_host_gets_key_events_with_shift_where_needed() {
+        let mut gw = InputGateway::new();
+        gw.set_host_platform(HostPlatform::Linux);
+        assert_eq!(gw.on_text_input("aB!c"), 0);
+        assert!(gw.reliable_queue.iter().all(|p| p.is_binary));
+        assert_eq!(
+            key_events(&gw),
+            vec![
+                ev(true, 0, "KeyA"),
+                ev(false, 0, "KeyA"),
+                ev(true, MOD_SHIFT, "ShiftLeft"),
+                ev(true, MOD_SHIFT, "KeyB"),
+                ev(false, MOD_SHIFT, "KeyB"),
+                // 連續兩個要 Shift 的字元共用同一次按住
+                ev(true, MOD_SHIFT, "Digit1"),
+                ev(false, MOD_SHIFT, "Digit1"),
+                ev(false, 0, "ShiftLeft"),
+                ev(true, 0, "KeyC"),
+                ev(false, 0, "KeyC"),
+            ]
+        );
+        assert_eq!(gw.modifiers(), 0);
+    }
+
+    #[test]
+    fn linux_host_reports_characters_it_cannot_type() {
+        let mut gw = InputGateway::new();
+        gw.set_host_platform(HostPlatform::Linux);
+        // 兩個中文字加一個表情符號送不出去；CRLF 只算一個 Enter
+        assert_eq!(gw.on_text_input("你好a😀\r\n"), 3);
+        assert_eq!(
+            key_events(&gw),
+            vec![ev(true, 0, "KeyA"), ev(false, 0, "KeyA"), ev(true, 0, "Enter"), ev(false, 0, "Enter")]
+        );
+
+        // 整段都送不出去時不排任何封包，也不插 Move Barrier
+        let mut gw = InputGateway::new();
+        gw.set_host_platform(HostPlatform::Linux);
+        gw.on_pointer_move(0.5, 0.5, true, Instant::now());
+        assert_eq!(gw.on_text_input("測試"), 2);
+        assert!(gw.reliable_queue.is_empty());
+        assert!(gw.unreliable_move_slot.is_some());
+        assert_eq!(gw.on_text_input(""), 0);
+    }
+
+    #[test]
+    fn linux_typing_restores_held_modifiers_and_respects_caps_lock() {
+        let mut gw = InputGateway::new();
+        gw.set_host_platform(HostPlatform::Linux);
+        gw.set_modifiers(MOD_CTRL);
+        gw.on_key(true, false, "ControlLeft");
+        gw.reliable_queue.clear();
+
+        assert_eq!(gw.on_text_input("a"), 0);
+        assert_eq!(
+            key_events(&gw),
+            vec![
+                ev(false, 0, "ControlLeft"),
+                ev(true, 0, "KeyA"),
+                ev(false, 0, "KeyA"),
+                ev(true, MOD_CTRL, "ControlLeft"),
+            ]
+        );
+        assert_eq!(gw.modifiers(), MOD_CTRL);
+        // Ctrl 還算按著，斷線時照樣會補放開
+        gw.reliable_queue.clear();
+        gw.release_all_held();
+        assert_eq!(key_events(&gw), vec![ev(false, 0, "ControlLeft")]);
+
+        // CapsLock 開著：小寫要加 Shift，大寫不用，數字不受影響
+        let mut gw = InputGateway::new();
+        gw.set_host_platform(HostPlatform::Linux);
+        gw.set_modifiers(MOD_CAPS_LOCK);
+        assert_eq!(gw.on_text_input("aA1"), 0);
+        let caps = MOD_CAPS_LOCK;
+        assert_eq!(
+            key_events(&gw),
+            vec![
+                ev(true, caps | MOD_SHIFT, "ShiftLeft"),
+                ev(true, caps | MOD_SHIFT, "KeyA"),
+                ev(false, caps | MOD_SHIFT, "KeyA"),
+                ev(false, caps, "ShiftLeft"),
+                ev(true, caps, "KeyA"),
+                ev(false, caps, "KeyA"),
+                ev(true, caps, "Digit1"),
+                ev(false, caps, "Digit1"),
+            ]
+        );
+        assert_eq!(gw.modifiers(), MOD_CAPS_LOCK);
+    }
+
+    #[test]
+    fn linux_typing_inserts_the_move_barrier_first() {
+        let mut gw = InputGateway::new();
+        gw.set_host_platform(HostPlatform::Linux);
+        gw.on_pointer_move(0.25, 0.75, true, Instant::now());
+        assert_eq!(gw.on_text_input("x"), 0);
+        assert!(gw.unreliable_move_slot.is_none());
+        assert_eq!(gw.reliable_queue[0].bytes[0], OP_MOUSE_MOVE);
+        assert_eq!(gw.reliable_queue[1].bytes[0], OP_KEY_DOWN);
+    }
 
     #[test]
     fn test_seq_wraparound_matches_host_signed_delta() {
