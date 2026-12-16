@@ -14,7 +14,11 @@ echo "  4) Hard-kill held key:    ./target/release/desktop-smoke 'http://192.168
 
 if command -v cargo-ndk >/dev/null 2>&1; then
   echo "=== [3/4] Cross-compiling Android NDK arm64-v8a (Galaxy Z Fold7) ==="
-  cargo ndk -t arm64-v8a -o android/app/src/main/jniLibs build -p tr-ffi --release
+  # --platform 28 和 android/app/build.gradle.kts 的 minSdk 一致。解碼那一層用到的 AMediaCodec_getName、
+  # AMediaCodec_releaseName、AMediaFormat_getRect，照 NDK 標頭是 API 28 才有（其餘用到的函式是 21 或 23）；
+  # ndk-sys 0.6.0 的綁定本身沒有標 API 等級，所以這是對照標頭的記憶，不是從綁定查到的。
+  # 這一行沒有實際執行過（這裡沒有 NDK）。
+  cargo ndk -t arm64-v8a --platform 28 -o android/app/src/main/jniLibs build -p tr-ffi --release
   ls -lh android/app/src/main/jniLibs/arm64-v8a/libtr_ffi.so
 fi
 

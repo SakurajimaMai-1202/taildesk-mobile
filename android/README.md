@@ -44,7 +44,7 @@ TailRemote 主機的 Android 遠端桌面用戶端。連線、編解碼和輸入
    cargo ndk -t arm64-v8a --platform 28 -o android/app/src/main/jniLibs build -p tr-ffi --release
    ```
 
-   `--platform 28` 是因為解碼那一層用到 `AMediaCodec_getName` 和 `AMediaFormat_getRect`，照 NDK 的標頭這兩個從 API 28 才有；cargo-ndk 預設的 API 等級比較低，連結時應該會找不到符號。這一點沒有實際驗證過。`scripts/build-all.sh` 裡的指令目前沒有這個參數。
+   `--platform 28` 是因為解碼那一層用到 `AMediaCodec_getName` 和 `AMediaFormat_getRect`，照 NDK 的標頭這兩個從 API 28 才有；cargo-ndk 預設的 API 等級比較低，連結時應該會找不到符號。這一點沒有實際驗證過。`scripts/build-all.sh` 裡的指令帶同一個參數，同樣沒有執行過。
 
 2. 讓 Gradle 找得到 SDK：設定環境變數 `ANDROID_HOME`，或在 `android/local.properties` 寫 `sdk.dir=<SDK 路徑>`（這個檔不進版本庫）。
 
