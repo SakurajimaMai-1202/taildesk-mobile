@@ -134,6 +134,9 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
 
         render(session.state, animated: false)
         applyLaunchDemo()
+        #if DEBUG
+        applyLaunchConnect()
+        #endif
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -864,6 +867,34 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         }
     }
 
+    #if DEBUG
+    /// 只有 Debug 版有，給自動化測試直接連到測試主機用（模擬器沒辦法用指令點畫面）：
+    ///     xcrun simctl launch booted com.example.taildesk -connectAddress http://192.168.1.10:7444 -connectToken <權杖>
+    /// 再加 `-connectType <文字>` 會在連上之後把這段文字送給主機，`-connectTypeDelay <秒>` 是連上之後等多久才送。
+    /// 走的是跟按「連線」、按「送出」一樣的路。Release 版沒有這段。
+    private var launchTypeText: String?
+
+    private func applyLaunchConnect() {
+        let defaults = UserDefaults.standard
+        guard demo == nil, let address = defaults.string(forKey: "connectAddress"), !address.isEmpty else { return }
+        addressField.text = address
+        tokenField.text = defaults.string(forKey: "connectToken")
+        launchTypeText = defaults.string(forKey: "connectType")
+        connectTapped()
+    }
+
+    private func sendLaunchTextIfConnected(_ state: SessionController.State) {
+        guard state == .connected, let text = launchTypeText else { return }
+        launchTypeText = nil
+        let raw: Double = UserDefaults.standard.double(forKey: "connectTypeDelay")
+        let delay: Double = raw > 0 ? min(raw, 60) : 6
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self, self.demo == nil, self.controller?.state == .connected else { return }
+            self.controller?.sendText(text)
+        }
+    }
+    #endif
+
     /// 進到示範的工作階段頁。不連網路、不建立工作階段；controller 維持在沒有連線的狀態
     private func enterDemo(_ state: DemoState, animated: Bool) {
         guard state.showsSessionPage else { return }
@@ -947,6 +978,9 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
             canvas.isDemo = false
         }
         render(state, animated: true)
+        #if DEBUG
+        sendLaunchTextIfConnected(state)
+        #endif
     }
 
     func sessionController(_ controller: SessionController, didPost notice: String) {

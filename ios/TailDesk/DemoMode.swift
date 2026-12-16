@@ -1,7 +1,7 @@
 import UIKit
 
 /// 示範模式：不連網路、不建立工作階段，只是讓連線中的畫面在沒有主機時也看得到。
-/// 畫面上一直會有「示範模式」的標示，測試圖樣也寫明沒有連到主機。
+/// 頂端列一直會有「示範模式」的標示，測試圖樣的角落也有「示範畫面」的小標籤。
 ///
 /// 也可以用啟動參數直接開到某個狀態（自動化截圖用）：
 ///     xcrun simctl launch booted com.example.taildesk -demo keys
@@ -54,7 +54,7 @@ enum DemoState: String, CaseIterable {
     static let sampleErrorCaption = "示範模式：範例訊息"
 }
 
-/// 示範模式用的測試圖樣：深色格線、色條和一行大字。整張都是 App 自己畫的，不是主機畫面。
+/// 示範模式用的測試圖樣：深色格線、色條和角落的小標籤。整張都是 App 自己畫的，不是主機畫面。
 final class DemoPatternView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -97,7 +97,7 @@ final class DemoPatternView: UIView {
         let barsWidth: CGFloat = min(size.width - 40, 520)
         let barHeight: CGFloat = min(72, size.height * 0.14)
         let barsX: CGFloat = (size.width - barsWidth) / 2
-        let barsY: CGFloat = size.height * 0.22
+        let barsY: CGFloat = (size.height - barHeight) / 2
         let barWidth: CGFloat = barsWidth / CGFloat(bars.count)
         let barsRect = CGRect(x: barsX, y: barsY, width: barsWidth, height: barHeight)
         context.saveGState()
@@ -113,32 +113,23 @@ final class DemoPatternView: UIView {
         }
         context.restoreGState()
 
-        // 文字
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byWordWrapping
-        let titleSize: CGFloat = max(18, min(30, size.width / 14))
-        let titleAttributes: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: titleSize, weight: .semibold),
-            .foregroundColor: Theme.Color.textPrimary,
-            .paragraphStyle: paragraph,
-        ]
-        let captionAttributes: [NSAttributedString.Key: Any] = [
-            .font: Theme.Font.caption,
+        // 角落的小標籤：這張是 App 自己畫的，不是主機畫面
+        let tag = "示範畫面" as NSString
+        let tagAttributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 11, weight: .medium),
             .foregroundColor: Theme.Color.textSecondary,
-            .paragraphStyle: paragraph,
         ]
-        let textTop: CGFloat = barsY + barHeight + 28
-        let title = "示範畫面：沒有連到主機" as NSString
-        let titleRect = CGRect(x: 20, y: textTop, width: size.width - 40, height: titleSize * 2.8)
-        title.draw(in: titleRect, withAttributes: titleAttributes)
-        let caption = "這是 App 自己畫的測試圖樣，可以試游標、手勢和按鍵列，不會送出任何東西" as NSString
-        let captionRect = CGRect(
-            x: 20,
-            y: textTop + titleSize * 1.5 + 12,
-            width: size.width - 40,
-            height: 60
+        let tagSize: CGSize = tag.size(withAttributes: tagAttributes)
+        let padX: CGFloat = 8
+        let padY: CGFloat = 4
+        let tagRect = CGRect(
+            x: 12,
+            y: size.height - tagSize.height - padY * 2 - 12,
+            width: tagSize.width + padX * 2,
+            height: tagSize.height + padY * 2
         )
-        caption.draw(in: captionRect, withAttributes: captionAttributes)
+        context.setFillColor(UIColor(hex: 0x1C232E).cgColor)
+        UIBezierPath(roundedRect: tagRect, cornerRadius: tagRect.height / 2).fill()
+        tag.draw(at: CGPoint(x: tagRect.minX + padX, y: tagRect.minY + padY), withAttributes: tagAttributes)
     }
 }
