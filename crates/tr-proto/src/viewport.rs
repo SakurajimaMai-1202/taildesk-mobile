@@ -33,7 +33,8 @@ pub fn video_rect_in_view(video_w: u32, video_h: u32, view_w: f32, view_h: f32) 
     let (vw, vh) = (f64::from(video_w), f64::from(video_h));
     let (cw, ch) = (f64::from(view_w), f64::from(view_h));
     let scale = (cw / vw).min(ch / vh);
-    let (w, h) = (vw * scale, vh * scale);
+    // 乘回去可能因為浮點誤差比 View 大一點點，夾住之後 x、y 才不會變成極小的負數
+    let (w, h) = ((vw * scale).min(cw), (vh * scale).min(ch));
     Some(PictureRect {
         x: ((cw - w) / 2.0) as f32,
         y: ((ch - h) / 2.0) as f32,
@@ -83,6 +84,20 @@ mod tests {
         assert!(close(r.height, 1000.0));
         assert!(close(r.width, 562.5));
         assert!(close(r.x, (2000.0 - 562.5) / 2.0));
+    }
+
+    #[test]
+    fn the_rectangle_never_leaves_the_view() {
+        // 1000 / 1920 * 1920 在浮點數裡會比 1000 大一點點
+        let r = video_rect_in_view(1920, 1080, 1000.0, 1000.0).unwrap();
+        assert_eq!((r.x, r.y, r.width, r.height), (0.0, 218.75, 1000.0, 562.5));
+        for (vw, vh) in [(1920u32, 1080u32), (1366, 768), (2560, 1600), (1080, 2340), (3, 7), (4096, 2160)] {
+            for (cw, ch) in [(1000.0f32, 1000.0f32), (411.4, 914.3), (1707.0, 960.0), (0.1, 3000.0)] {
+                let r = video_rect_in_view(vw, vh, cw, ch).unwrap();
+                assert!(r.x >= 0.0 && r.y >= 0.0, "{vw}x{vh} in {cw}x{ch}: {r:?}");
+                assert!(r.width <= cw && r.height <= ch, "{vw}x{vh} in {cw}x{ch}: {r:?}");
+            }
+        }
     }
 
     #[test]
