@@ -58,6 +58,8 @@ function Emulator-Processes {
 function Start-Direct($cfg) {
     # 不讓執行器把它算成這個步驟的行程
     $env:RUNNER_TRACKING_ID = ''
+    # 模擬器自己的開關：沒有硬體加速時，要明說才肯用純軟體模擬
+    $env:ANDROID_I_WANT_MY_TCG = 'yes'
     Remove-Item $log, "$log.err" -ErrorAction SilentlyContinue
     $p = Start-Process -FilePath $emu -ArgumentList (Emu-Args $cfg) -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
     $null = $p.Handle
@@ -73,6 +75,7 @@ function Start-Detached($cfg) {
         ('set "ANDROID_AVD_HOME=' + $env:ANDROID_AVD_HOME + '"'),
         ('set "ANDROID_HOME=' + $env:ANDROID_HOME + '"'),
         ('set "ANDROID_SDK_ROOT=' + $env:ANDROID_HOME + '"'),
+        'set "ANDROID_I_WANT_MY_TCG=yes"',
         $line
     )
     $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ('cmd.exe /c "' + $cmdFile + '"'); CurrentDirectory = $tmp }
