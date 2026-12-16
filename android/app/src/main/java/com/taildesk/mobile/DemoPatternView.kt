@@ -3,17 +3,19 @@ package com.taildesk.mobile
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import android.view.View
 
 /**
- * 示範模式用的測試圖：深色格線、一排色條、中間一行大字「示範畫面：沒有連到主機」。
+ * 示範模式用的測試圖：深色格線、一排圓角色條、中間一行大字「示範畫面：沒有連到主機」和一行小字說明。
  * 全部在本機畫出來，不是主機的影像，所以圖上自己就寫明了。
- * 畫筆都先建好，onDraw 裡不配置物件；內容不會動，所以只在大小改變時重畫。
+ * 畫筆和色條的圓角路徑都先建好，onDraw 裡不配置物件；內容不會動，所以只在大小改變時重畫。
  */
 class DemoPatternView(context: Context) : View(context) {
     private val density = resources.displayMetrics.density
     private val label: String = context.getString(R.string.demo_pattern_text)
+    private val hint: String = context.getString(R.string.demo_pattern_hint)
 
     private val background = context.getColor(R.color.bg)
     private val barColors = intArrayOf(
@@ -32,13 +34,26 @@ class DemoPatternView(context: Context) : View(context) {
         strokeWidth = 1f
     }
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = context.getColor(R.color.text_tertiary)
+        color = context.getColor(R.color.stroke)
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f * density
+        strokeWidth = 1f * density
     }
     private val barPaint = Paint()
     private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = context.getColor(R.color.surface)
+        color = context.getColor(R.color.bg)
+    }
+    private val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = context.getColor(R.color.text_secondary)
+        textAlign = Paint.Align.CENTER
+    }
+    private val barsClip = Path()
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        val cell = w / 16f
+        val radius = h * 0.03f
+        barsClip.reset()
+        barsClip.addRoundRect(cell, h * 0.16f, w - cell, h * 0.36f, radius, radius, Path.Direction.CW)
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = context.getColor(R.color.text_primary)
@@ -71,12 +86,14 @@ class DemoPatternView(context: Context) : View(context) {
         val inset = framePaint.strokeWidth
         canvas.drawRect(inset, inset, w - inset, h - inset, framePaint)
 
-        // 色條：上面四分之一高的那一段，左右各留一格
+        // 色條：上面那一段，左右各留一格，整排裁成圓角
         val barsLeft = cell
         val barsRight = w - cell
-        val barsTop = h * 0.14f
-        val barsBottom = h * 0.34f
+        val barsTop = h * 0.16f
+        val barsBottom = h * 0.36f
         val barWidth = (barsRight - barsLeft) / barColors.size
+        canvas.save()
+        canvas.clipPath(barsClip)
         for (i in barColors.indices) {
             barPaint.color = barColors[i]
             canvas.drawRect(
@@ -87,40 +104,41 @@ class DemoPatternView(context: Context) : View(context) {
                 barPaint
             )
         }
+        canvas.restore()
 
-        // 中間的大字，底下墊一塊底色，格線才不會穿過字
-        var size = w / 16f
+        // 中間的大字和一行小字，底下墊一塊背景色，格線才不會穿過字
+        var size = w / 17f
         textPaint.textSize = size
-        val maxTextWidth = w - cell * 3f
+        val maxTextWidth = w - cell * 2.5f
         val measured = textPaint.measureText(label)
         if (measured > maxTextWidth && measured > 0f) {
             size *= maxTextWidth / measured
             textPaint.textSize = size
         }
-        val textWidth = textPaint.measureText(label)
+        var hintSize = size * 0.42f
+        hintPaint.textSize = hintSize
+        val hintMeasured = hintPaint.measureText(hint)
+        if (hintMeasured > maxTextWidth && hintMeasured > 0f) {
+            hintSize *= maxTextWidth / hintMeasured
+            hintPaint.textSize = hintSize
+        }
+        val blockWidth = maxOf(textPaint.measureText(label), hintPaint.measureText(hint))
         val centerX = w / 2f
-        val baseline = h * 0.62f
-        val padX = size * 0.8f
-        val padY = size * 0.6f
-        val radius = size * 0.5f
+        val baseline = h * 0.60f
+        val hintBaseline = baseline + size * 0.55f + hintSize
+        val padX = size * 0.7f
+        val padY = size * 0.45f
+        val radius = size * 0.4f
         canvas.drawRoundRect(
-            centerX - textWidth / 2f - padX,
+            centerX - blockWidth / 2f - padX,
             baseline - size - padY,
-            centerX + textWidth / 2f + padX,
-            baseline + padY,
+            centerX + blockWidth / 2f + padX,
+            hintBaseline + padY,
             radius,
             radius,
             platePaint
         )
-        canvas.drawRoundRect(
-            centerX - textWidth / 2f - padX,
-            baseline - size - padY,
-            centerX + textWidth / 2f + padX,
-            baseline + padY,
-            radius,
-            radius,
-            framePaint
-        )
         canvas.drawText(label, centerX, baseline - size * 0.12f, textPaint)
+        canvas.drawText(hint, centerX, hintBaseline, hintPaint)
     }
 }

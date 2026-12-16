@@ -1,9 +1,11 @@
 # Protocol Interoperability & Licensing Notice
 
 This client interoperates with TailRemote v2.1.0 (`LewisOrton/tailremote`, licensed under AGPL-3.0).
-Protocol wire formats, HTTP signaling headers, and host behavioral constraints were verified against
-TailRemote v2.1.0 source documentation and live host testing; this codebase is NOT a clean-room
-reimplementation.
+Protocol wire formats, HTTP signaling headers, and host behavioral constraints were checked against
+TailRemote v2.1.0 source documentation; this codebase is NOT a clean-room reimplementation.
+
+The checks recorded in this repository are unit tests, a loopback smoke tool, and emulator and
+simulator launches. None of them ran a session against a live TailRemote host.
 
 ## License of this project
 

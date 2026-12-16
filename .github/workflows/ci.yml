@@ -254,12 +254,16 @@ jobs:
           # 橫向兩張
           "$adb" shell settings put system accelerometer_rotation 0
           "$adb" shell settings put system user_rotation 1
+          "$adb" shell cmd window user-rotation lock 1 || true
           anim 0
           sleep 8
+          # 轉向有沒有生效印出來對照（橫向時 cur 的寬會大於高）
+          "$adb" shell dumpsys window displays | grep -E -o 'cur=[0-9]+x[0-9]+' | head -1 || true
           "$adb" shell am force-stop $pkg
           shot session android-land-session.png
           "$adb" shell am force-stop $pkg
           shot keys android-land-keys.png
+          "$adb" shell cmd window user-rotation lock 0 || true
           "$adb" shell settings put system user_rotation 0
           anim 1
           "$adb" logcat -d -t 600 > logcat.txt || true

@@ -249,11 +249,5 @@ final class PaddedLabel: UILabel {
         )
     }
 
-    override var intrinsicContentSize: CGSize {
-        let base: CGSize = super.intrinsicContentSize
-        return CGSize(
-            width: base.width + padding.left + padding.right,
-            height: base.height + padding.top + padding.bottom
-        )
-    }
+    // UILabel 的 intrinsicContentSize 本來就會走上面的 textRect，內距已經算進去，這裡不再加一次
 }

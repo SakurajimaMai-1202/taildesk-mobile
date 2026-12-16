@@ -9,6 +9,8 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
     // 連線頁
     private let connectContainer = UIView()
     private let connectScroll = UIScrollView()
+    private var connectTopConstraint: NSLayoutConstraint?
+    private weak var connectContent: UIView?
     private let addressField = ThemedTextField(frame: .zero)
     private let tokenField = ThemedTextField(frame: .zero)
     private let connectButton: PressableButton = Theme.makePrimaryButton(title: "連線")
@@ -95,6 +97,18 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 連線頁內容比畫面短時往下放一點，視覺重心落在畫面中上，不貼著頂端
+        guard let top = connectTopConstraint, let content = connectContent else { return }
+        let free: CGFloat = connectScroll.bounds.height - content.bounds.height
+            - connectScroll.adjustedContentInset.top - connectScroll.adjustedContentInset.bottom
+        let wanted: CGFloat = max(40, (free * 0.36).rounded())
+        if abs(top.constant - wanted) > 0.5 {
+            top.constant = wanted
+        }
     }
 
     override func viewDidLoad() {
@@ -235,6 +249,13 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         )
         preferredWidth.priority = .defaultHigh
 
+        let connectTop: NSLayoutConstraint = content.topAnchor.constraint(
+            equalTo: connectScroll.contentLayoutGuide.topAnchor,
+            constant: 40
+        )
+        connectTopConstraint = connectTop
+        connectContent = content
+
         NSLayoutConstraint.activate([
             connectContainer.topAnchor.constraint(equalTo: view.topAnchor),
             connectContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -248,7 +269,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
             connectScroll.trailingAnchor.constraint(equalTo: connectContainer.trailingAnchor),
 
             connectScroll.contentLayoutGuide.widthAnchor.constraint(equalTo: connectScroll.frameLayoutGuide.widthAnchor),
-            content.topAnchor.constraint(equalTo: connectScroll.contentLayoutGuide.topAnchor, constant: 40),
+            connectTop,
             content.bottomAnchor.constraint(equalTo: connectScroll.contentLayoutGuide.bottomAnchor, constant: -24),
             content.centerXAnchor.constraint(equalTo: connectScroll.contentLayoutGuide.centerXAnchor),
             content.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
@@ -324,7 +345,7 @@ final class MainViewController: UIViewController, SessionControllerDelegate, UIT
         canvas.translatesAutoresizingMaskIntoConstraints = false
 
         // 連線中／重新連線中的卡片，蓋在遠端畫面上
-        overlay.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        overlay.backgroundColor = Theme.Color.bg.withAlphaComponent(0.72)
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.isHidden = true
         overlay.alpha = 0

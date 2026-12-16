@@ -91,6 +91,7 @@
     <!-- 示範模式：不連網路，畫面是本機畫的 -->
     <string name="demo_exit">離開示範</string>
     <string name="demo_pattern_text">示範畫面：沒有連到主機</string>
+    <string name="demo_pattern_hint">這是 App 自己畫的測試圖樣，不會送出任何東西</string>
     <string name="demo_sample_caption">示範模式：範例訊息</string>
     <string name="demo_host">示範主機（沒有連線）</string>
 </resources>

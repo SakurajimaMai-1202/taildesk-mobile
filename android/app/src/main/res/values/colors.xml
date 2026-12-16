@@ -17,7 +17,7 @@
 
     <!-- 由上面的顏色加透明度得到的 -->
     <color name="top_bar">#E6141922</color>
-    <color name="overlay_scrim">#990B0E13</color>
+    <color name="overlay_scrim">#D10B0E13</color>
     <color name="danger_tint">#26F87171</color>
     <color name="danger_tint_pressed">#40F87171</color>
     <color name="accent_tint">#264F8CFF</color>
