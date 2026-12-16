@@ -177,11 +177,8 @@ jobs:
           $emu = Join-Path $sdk 'emulator\emulator.exe'
           & $emu -list-avds
           & $emu -accel-check 2>&1 | Select-Object -Last 4
-          $log = Join-Path $env:RUNNER_TEMP 'emulator.log'
-          $p = Start-Process -FilePath $emu -ArgumentList '-avd','ci','-no-window','-no-audio','-no-boot-anim','-no-snapshot','-gpu','swiftshader_indirect','-memory','3072','-cores','2' -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -WindowStyle Hidden
-          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'emulator.pid') -Value $p.Id
-          Write-Host "emulator started, pid $($p.Id)"
-          exit 0
+          ./tools/realhost/start-emulator.ps1 -Mode start
+          exit $LASTEXITCODE
       - name: 等 APK 組好
         shell: pwsh
         run: |
@@ -200,20 +197,21 @@ jobs:
         shell: pwsh
         run: |
           $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
-          $emuPid = [int](Get-Content (Join-Path $env:RUNNER_TEMP 'emulator.pid') -Raw)
           $log = Join-Path $env:RUNNER_TEMP 'emulator.log'
+          ./tools/realhost/start-emulator.ps1 -Mode ensure
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $booted = $false
           $t0 = Get-Date
           for ($i = 0; $i -lt 180; $i++) {
-            if (-not (Get-Process -Id $emuPid -ErrorAction SilentlyContinue)) { Write-Host '::error::模擬器行程結束了'; break }
+            if (-not (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^(emulator|qemu-system)' })) { Write-Host '::error::模擬器行程結束了'; break }
             $v = (& $adb shell getprop sys.boot_completed 2>$null | Out-String).Trim()
             if ($v -eq '1') { $booted = $true; break }
             Start-Sleep -Seconds 5
           }
           Write-Host "boot wait: $([int]((Get-Date) - $t0).TotalSeconds) s, booted=$booted"
           if (-not $booted) {
-            if (Test-Path $log) { Get-Content $log -Tail 40 }
-            if (Test-Path "$log.err") { Get-Content "$log.err" -Tail 40 }
+            if (Test-Path $log) { Get-Content $log -Tail 40 | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } } }
+            if (Test-Path "$log.err") { Get-Content "$log.err" -Tail 40 | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } } }
             exit 1
           }
           & $adb shell settings put secure show_ime_with_hard_keyboard 0

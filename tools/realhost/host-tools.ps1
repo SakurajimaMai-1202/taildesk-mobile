@@ -101,6 +101,17 @@ function Screenshot([string]$file) {
     } catch { Write-Host "host screenshot failed: $($_.Exception.Message)" }
 }
 
+function Emit-Shot([string]$file) {
+    # 把圖用 base64 印進紀錄，沒有下載產物的地方也看得到
+    if (-not (Test-Path $file)) { Write-Host "no file to emit: $file"; return }
+    $data = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes($file))
+    Write-Host "-----BEGIN SHOT $(Split-Path $file -Leaf)-----"
+    for ($i = 0; $i -lt $data.Length; $i += 1000) {
+        Write-Host $data.Substring($i, [Math]::Min(1000, $data.Length - $i))
+    }
+    Write-Host '-----END SHOT-----'
+}
+
 function Notepad-Process() {
     if (-not (Test-Path $pidFile)) { return $null }
     $id = [int]((Get-Content $pidFile -Raw).Trim())
@@ -163,7 +174,7 @@ switch ($Action) {
             $i = 0
             while ($true) {
                 $dm = [RhNative]::NewMode()
-                if (-not [RhNative]::EnumDisplaySettings($null, $i, [ref]$dm)) { break }
+                if (-not [RhNative]::EnumDisplaySettings([NullString]::Value, $i, [ref]$dm)) { break }
                 $modes += "$($dm.dmPelsWidth)x$($dm.dmPelsHeight)"
                 $i++
             }
@@ -176,7 +187,7 @@ switch ($Action) {
                 $done = $false
                 while (-not $done) {
                     $dm = [RhNative]::NewMode()
-                    if (-not [RhNative]::EnumDisplaySettings($null, $i, [ref]$dm)) { break }
+                    if (-not [RhNative]::EnumDisplaySettings([NullString]::Value, $i, [ref]$dm)) { break }
                     if ($dm.dmPelsWidth -eq [int]$w -and $dm.dmPelsHeight -eq [int]$h -and $dm.dmBitsPerPel -eq 32) {
                         $r = [RhNative]::ChangeDisplaySettings([ref]$dm, 1)
                         Write-Host "ChangeDisplaySettings $want -> $r"
@@ -257,6 +268,7 @@ switch ($Action) {
         Activate-Notepad
         Start-Sleep -Seconds 1
         Screenshot (Join-Path $out 'rh-host-desktop.png')
+        Emit-Shot (Join-Path $out 'rh-host-desktop.png')
         break
     }
 
