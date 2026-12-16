@@ -1,0 +1,278 @@
+# 在 GitHub 的代管機器上建置三樣東西：Rust 核心（Linux）、Android App、iOS App（模擬器，不簽章）。
+#
+# 用量：
+# - 只改文件（*.md、docs/、tools/showcase/、LICENSE）的推送不會跑。
+# - iOS 用 macOS 機器，計費倍率比 Linux 高，所以只有兩種情況才跑：
+#   在 Actions 頁面手動執行，或提交訊息裡有 [ci ios]。
+# - Android 模擬器截圖同樣要手動執行，或提交訊息裡有 [ci shot]。
+# - 同一個分支有新的推送時，還在跑的那一輪會被取消。
+#
+# 這裡不接受任何 SDK 授權條款：sdkmanager 的輸入接到 /dev/null，遇到要按同意的地方會直接失敗。
+# 代管機器的映像檔本身已經帶著 Android SDK 和它的授權紀錄。
+name: ci
+
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "tools/showcase/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  rust:
+    name: Rust 核心（Linux）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 版本
+        run: rustc --version && cargo --version
+      - name: 建置
+        run: cargo build --workspace --all-targets
+      - name: 測試
+        run: cargo test --workspace
+      - name: Android 模組在桌面上的型別檢查
+        run: cargo check -p tr-ffi --features host-typecheck
+      - name: 用 Cargo.toml 宣告的最低 Rust 版本檢查
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --target-dir target/msrv
+
+  android:
+    name: Android（NDK 加 Gradle）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            target
+          key: android-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 工具和版本
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          rustc --version
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+          rustup target add aarch64-linux-android x86_64-linux-android
+          command -v cargo-ndk || cargo install cargo-ndk --locked
+      - name: Rust 核心（arm64-v8a，release）
+        run: cargo ndk -t arm64-v8a --platform 28 -o android/app/src/main/jniLibs build -p tr-ffi --release
+      - name: Rust 核心（x86_64，給模擬器用）
+        run: cargo ndk -t x86_64 --platform 28 -o android/app/src/main/jniLibs build -p tr-ffi --release
+      - name: 原生函式庫
+        run: |
+          ls -l android/app/src/main/jniLibs/*/
+          # 匯出的 JNI 符號，數量要和 NativeBridge.kt 的 external 一樣
+          nm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$nm" -D --defined-only android/app/src/main/jniLibs/arm64-v8a/libtr_ffi.so | grep -c ' Java_com_taildesk_mobile_NativeBridge_'
+          grep -c 'external fun' android/app/src/main/java/com/taildesk/mobile/NativeBridge.kt
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            target
+          key: android-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 準備 Gradle 8.9
+        # 版本庫裡沒有 Gradle wrapper（原因見 android/README.md）。在一個空目錄用機器上的 Gradle 產生 wrapper，
+        # 這樣機器上的 Gradle 不會去讀這個專案的設定檔。產生的檔案不進版本庫。
+        run: |
+          mkdir "$RUNNER_TEMP/wrapper" && cd "$RUNNER_TEMP/wrapper"
+          touch settings.gradle
+          gradle --version
+          gradle wrapper --gradle-version 8.9 --distribution-type bin
+          cp -r gradlew gradle "$GITHUB_WORKSPACE/android/"
+      - name: 單元測試
+        working-directory: android
+        run: ./gradlew --no-daemon --console=plain testDebugUnitTest
+      - name: 組出 debug APK
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon --console=plain assembleDebug
+          ls -l app/build/outputs/apk/debug/
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'libtr_ffi|classes'
+      - name: 測試結果摘要
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, xml.etree.ElementTree as ET
+          t = f = e = s = 0
+          for p in glob.glob('android/app/build/test-results/**/*.xml', recursive=True):
+              r = ET.parse(p).getroot()
+              t += int(r.get('tests', 0)); f += int(r.get('failures', 0))
+              e += int(r.get('errors', 0)); s += int(r.get('skipped', 0))
+          print(f"ANDROID_UNIT_TESTS tests={t} failures={f} errors={e} skipped={s}")
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  android-emulator:
+    name: Android 模擬器截圖
+    needs: android
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ci shot]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug-apk
+      - name: 開 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 模擬器和系統映像
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/sdkmanager" --install "emulator" "platform-tools" "system-images;android-34;default;x86_64" < /dev/null
+          "$tools/avdmanager" create avd -n ci -k "system-images;android-34;default;x86_64" -d pixel_6 < /dev/null
+      - name: 開機、安裝、啟動、截圖
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$ANDROID_HOME/emulator/emulator" -avd ci -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > emulator.log 2>&1 &
+          "$adb" wait-for-device
+          for i in $(seq 1 120); do
+            [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
+            sleep 5
+          done
+          "$adb" shell getprop sys.boot_completed
+          "$adb" shell input keyevent 82 || true
+          "$adb" install app-debug.apk
+          "$adb" logcat -c
+          "$adb" shell am start -W -n com.taildesk.mobile/.MainActivity
+          sleep 12
+          # App 還活著才算數：行程不在就讓這一步失敗
+          "$adb" shell pidof com.taildesk.mobile
+          "$adb" shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity|ResumedActivity' || true
+          "$adb" exec-out screencap -p > android-first-screen.png
+          "$adb" logcat -d -t 400 > logcat.txt || true
+          grep -E 'FATAL|AndroidRuntime|UnsatisfiedLinkError' logcat.txt || echo "LOGCAT_NO_FATAL"
+          ls -l android-first-screen.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-emulator
+          path: |
+            android-first-screen.png
+            logcat.txt
+            emulator.log
+          retention-days: 7
+
+  ios:
+    name: iOS（模擬器，不簽章）
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[ci ios]')
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ios-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 工具和版本
+        run: |
+          xcodebuild -version
+          rustc --version
+          rustup target add aarch64-apple-ios-sim
+          brew install xcodegen
+      - name: 單元測試（只有 SessionDecisions，不需要 Rust 函式庫）
+        run: |
+          cd ios
+          xcodegen generate
+          xcrun simctl list devices available | grep -E '^ +iPhone' | head -3
+          device=$(xcrun simctl list devices available | grep -E '^ +iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "SIM_DEVICE=$device" >> "$GITHUB_ENV"
+          set -o pipefail
+          xcodebuild test -project TailDesk.xcodeproj -scheme TailDeskTests \
+            -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/dd-tests" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/xcode-tests.log" | grep -E 'error|warning: unre|Test Suite|Executed|\*\* TEST' || true
+          grep -q '\*\* TEST SUCCEEDED \*\*' "$RUNNER_TEMP/xcode-tests.log"
+      - name: Rust 靜態函式庫（模擬器，debug）
+        # debug 版建得快；--print native-static-libs 會印出連結這個 .a 還需要哪些系統函式庫
+        run: cargo rustc -p tr-ffi --target aarch64-apple-ios-sim --crate-type staticlib -- --print native-static-libs
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ios-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 建置 App（模擬器，不簽章）
+        run: |
+          cd ios
+          set -o pipefail
+          xcodebuild build -project TailDesk.xcodeproj -scheme TailDesk -configuration Debug \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_DEVICE" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO \
+            TR_FFI_LIB_DIR="$GITHUB_WORKSPACE/target/aarch64-apple-ios-sim/debug" 2>&1 | tee "$RUNNER_TEMP/xcode-build.log" | grep -E 'error|\*\* BUILD|ld: |Undefined symbols' || true
+          grep -q '\*\* BUILD SUCCEEDED \*\*' "$RUNNER_TEMP/xcode-build.log"
+      - name: 在模擬器啟動並截圖
+        run: |
+          app="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/TailDesk.app"
+          ls -d "$app"
+          xcrun simctl boot "$SIM_DEVICE" || true
+          xcrun simctl bootstatus "$SIM_DEVICE" -b
+          xcrun simctl install "$SIM_DEVICE" "$app"
+          xcrun simctl launch "$SIM_DEVICE" com.example.taildesk
+          sleep 15
+          # App 還活著才算數
+          xcrun simctl spawn "$SIM_DEVICE" launchctl list | grep -i taildesk
+          xcrun simctl io "$SIM_DEVICE" screenshot ios-first-screen.png
+          ls -l ios-first-screen.png
+      - name: 失敗時列出編譯器的錯誤
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP/xcode-tests.log" "$RUNNER_TEMP/xcode-build.log"; do
+            [ -f "$f" ] || continue
+            grep -E ' error: |^ld: |Undefined symbols|^error: ' "$f" | sort -u | head -40 | while IFS= read -r line; do
+              echo "::error::${line//$GITHUB_WORKSPACE\//}"
+            done
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator
+          path: |
+            ios-first-screen.png
+            ${{ runner.temp }}/xcode-tests.log
+            ${{ runner.temp }}/xcode-build.log
+          retention-days: 7
+          if-no-files-found: warn
