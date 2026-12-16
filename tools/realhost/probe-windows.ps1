@@ -124,6 +124,20 @@ if ($Phase -eq 'smoke') {
     Screenshot (Join-Path $out 'host-desktop-after.png')
     if (Test-Path $env:TAILDESK_DUMP_ANNEXB) { Write-Host "dump bytes: $((Get-Item $env:TAILDESK_DUMP_ANNEXB).Length)" }
     if ($r -match '\[exit 0\]') { Write-Host 'SMOKE_RESULT: connected and received a keyframe' } else { Write-Host 'SMOKE_RESULT: failed' }
+    # 指標對照測試：一步一步送移動、點擊、拖曳，每一步之後讀這台主機的游標位置和最前面的視窗
+    Section 'pointer check against the host on this machine'
+    $tools = Join-Path $PSScriptRoot 'host-tools.ps1'
+    & pwsh -NoProfile -File $tools -Action cursor-selftest 2>&1 | ForEach-Object { Write-Host $_ }
+    Remove-Item Env:TAILDESK_DUMP_ANNEXB -ErrorAction SilentlyContinue
+    $env:TAILDESK_SMOKE_SECS = '100'
+    $env:TAILDESK_SMOKE_HOOK = (ConvertTo-Json -Compress @('pwsh', '-NoProfile', '-File', $tools, '-Action', 'probe', '-Path'))
+    $r2 = Run-Limited $exe @($url, 'pointer-check') 150
+    Say (Clip $r2 30000)
+    Remove-Item Env:TAILDESK_SMOKE_HOOK -ErrorAction SilentlyContinue
+    if ($r2 -match 'pointer-check steps finished') { Write-Host 'POINTER_CHECK: all steps were sent' } else { Write-Host 'POINTER_CHECK: did not finish' }
+    foreach ($n in 'baseline', 'hover-b', 'click-start', 'key-escape', 'drag', 'right-click') {
+        & pwsh -NoProfile -File $tools -Action emit -Path (Join-Path $out "pc-$n.png") 2>&1 | ForEach-Object { Write-Host $_ }
+    }
     Section 'host status after the session'
     $cliFile = Join-Path $work 'cli.txt'
     if (Test-Path $cliFile) {

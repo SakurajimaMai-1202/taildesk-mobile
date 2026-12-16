@@ -34,6 +34,106 @@ const MODE_TWO_MOVES: &str = "two-moves";
 /// 舊名稱。這個模式從來沒有送出亂序的封包，只是依序送兩個移動
 const MODE_TWO_MOVES_OLD_NAME: &str = "out-of-order-hover";
 
+/// 指標對照測試：一步一步送移動、點擊、拖曳，每一步之後跑一次 hook 去讀主機那邊的狀態
+const MODE_POINTER_CHECK: &str = "pointer-check";
+
+/// 一步裡的一個動作，以及送出後要等多久（毫秒）
+struct PointerAction {
+    cmd: EngineCommand,
+    gap_ms: u64,
+}
+
+struct PointerStep {
+    name: &'static str,
+    actions: Vec<PointerAction>,
+}
+
+fn act(cmd: EngineCommand, gap_ms: u64) -> PointerAction {
+    PointerAction { cmd, gap_ms }
+}
+
+fn button(down: bool, btn: MouseButton, x: f32, y: f32, gap_ms: u64) -> PointerAction {
+    act(EngineCommand::MouseButton { down, btn, x, y }, gap_ms)
+}
+
+fn key(down: bool, code: &str, gap_ms: u64) -> PointerAction {
+    act(EngineCommand::Key { down, repeat: false, code: code.to_string() }, gap_ms)
+}
+
+/// `pointer-check` 的步驟。座標是畫面的比例（0 到 1）。
+/// 左下角那一下是按 Windows 的開始鈕：主機有沒有收到點擊，看前景視窗換了沒有就知道，不必靠游標讀數。
+fn pointer_check_steps() -> Vec<PointerStep> {
+    vec![
+        PointerStep { name: "baseline", actions: vec![] },
+        // 沒按鍵的移動：走不保證送達的 mouse 通道，停下來之後再用可靠通道補一個
+        PointerStep {
+            name: "hover-a",
+            actions: vec![act(EngineCommand::PointerMove { x: 0.25, y: 0.25 }, 0)],
+        },
+        PointerStep {
+            name: "hover-b",
+            actions: vec![act(EngineCommand::PointerMove { x: 0.75, y: 0.60 }, 0)],
+        },
+        PointerStep {
+            name: "click-start",
+            actions: vec![
+                button(true, MouseButton::Left, 0.015, 0.975, 80),
+                button(false, MouseButton::Left, 0.015, 0.975, 0),
+            ],
+        },
+        PointerStep {
+            name: "key-escape",
+            actions: vec![key(true, "Escape", 60), key(false, "Escape", 0)],
+        },
+        // 按住左鍵移動：移動改走可靠通道
+        PointerStep {
+            name: "drag",
+            actions: vec![
+                button(true, MouseButton::Left, 0.30, 0.30, 120),
+                act(EngineCommand::PointerMove { x: 0.40, y: 0.38 }, 120),
+                act(EngineCommand::PointerMove { x: 0.50, y: 0.46 }, 120),
+                act(EngineCommand::PointerMove { x: 0.60, y: 0.55 }, 120),
+                button(false, MouseButton::Left, 0.60, 0.55, 0),
+            ],
+        },
+        PointerStep {
+            name: "right-click",
+            actions: vec![
+                button(true, MouseButton::Right, 0.50, 0.50, 80),
+                button(false, MouseButton::Right, 0.50, 0.50, 0),
+            ],
+        },
+        PointerStep {
+            name: "key-escape-2",
+            actions: vec![key(true, "Escape", 60), key(false, "Escape", 0)],
+        },
+    ]
+}
+
+/// TAILDESK_SMOKE_HOOK：JSON 字串陣列，第一個是程式、其餘是參數。每一步的名稱會接在最後面
+fn parse_hook(raw: Option<&str>) -> Option<Vec<String>> {
+    let parsed: Vec<String> = serde_json::from_str(raw?.trim()).ok()?;
+    if parsed.is_empty() || parsed[0].trim().is_empty() {
+        return None;
+    }
+    Some(parsed)
+}
+
+fn run_hook(hook: &Option<Vec<String>>, step: &str) {
+    let Some(hook) = hook else { return };
+    match std::process::Command::new(&hook[0]).args(&hook[1..]).arg(step).output() {
+        Ok(out) => {
+            for line in String::from_utf8_lossy(&out.stdout).lines() {
+                println!("[hook {step}] {line}");
+            }
+            for line in String::from_utf8_lossy(&out.stderr).lines() {
+                println!("[hook {step} stderr] {line}");
+            }
+        }
+        Err(e) => println!("[hook {step}] could not run: {e}"),
+    }
+}
+
 /// 回傳（實際的模式名稱, 是不是用了舊名稱）
 fn resolve_mode(arg: &str) -> (&str, bool) {
     if arg == MODE_TWO_MOVES_OLD_NAME {
@@ -111,17 +211,19 @@ impl SessionCallbacks for SmokeCallbacks {
 }
 
 /// 用法：
-/// cargo run -p desktop-smoke -- <url> [normal|hold-video-ready|two-moves|kill-held-input]
+/// cargo run -p desktop-smoke -- <url> [normal|hold-video-ready|two-moves|kill-held-input|pointer-check]
 ///
 /// 環境變數：TAILDESK_DUMP_ANNEXB=<檔案> 把收到的影像原樣存下來（可以用 ffmpeg 解成圖）；
-/// TAILDESK_SMOKE_SECS=<秒> 改觀察時間。
+/// TAILDESK_SMOKE_SECS=<秒> 改觀察時間；
+/// TAILDESK_SMOKE_HOOK=<JSON 字串陣列> 給 `pointer-check` 用：每一步之後跑這個程式，步驟名稱接在參數最後面，
+/// 它印的東西會原樣印出來（在主機那台上用它讀游標位置和前景視窗）。
 ///
 /// 結束碼：0 至少收到一張關鍵幀；1 連線前的步驟失敗；2 引擎錯誤；3 沒有關鍵幀；4 連線中斷。
 /// `kill-held-input` 是故意硬結束的，固定回 0。
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
     if args.len() < 2 {
-        eprintln!("Usage: desktop-smoke <http(s)://host:port/?token=...> [normal|hold-video-ready|two-moves|kill-held-input]");
+        eprintln!("Usage: desktop-smoke <http(s)://host:port/?token=...> [normal|hold-video-ready|two-moves|kill-held-input|pointer-check]");
         std::process::exit(1);
     }
     let endpoint = NormalizedEndpoint::parse(&args[1])?;
@@ -253,7 +355,9 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut connection_lost = false;
 
     let observe = observe_secs(env::var("TAILDESK_SMOKE_SECS").ok().as_deref());
-    while start.elapsed() < Duration::from_secs(observe) {
+    let hook = parse_hook(env::var("TAILDESK_SMOKE_HOOK").ok().as_deref());
+    let mut steps_done = false;
+    while start.elapsed() < Duration::from_secs(observe) && !steps_done {
         if let Ok(ev) = ev_rx.recv_timeout(Duration::from_millis(200)) {
             match ev {
                 SmokeEvent::Connected => println!("[+{:?}] DTLS/ICE Connected!", start.elapsed()),
@@ -295,6 +399,23 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                                 });
                                 std::thread::sleep(Duration::from_millis(300));
                                 std::process::exit(0); // 故意不送 Up 也不送 DELETE
+                            }
+                            MODE_POINTER_CHECK => {
+                                // 等主機把第一張畫面的通知處理完再開始
+                                std::thread::sleep(Duration::from_millis(1200));
+                                for step in pointer_check_steps() {
+                                    println!("[M0] STEP {} ({} actions)", step.name, step.actions.len());
+                                    for a in step.actions {
+                                        handle.send_cmd(a.cmd);
+                                        if a.gap_ms > 0 {
+                                            std::thread::sleep(Duration::from_millis(a.gap_ms));
+                                        }
+                                    }
+                                    std::thread::sleep(Duration::from_millis(900));
+                                    run_hook(&hook, step.name);
+                                }
+                                println!("[M0] pointer-check steps finished");
+                                steps_done = true;
                             }
                             _ => {
                                 handle.send_cmd(EngineCommand::PointerMove { x: 0.55, y: 0.55 });
@@ -364,6 +485,47 @@ mod tests {
         assert_eq!(resolve_mode("two-moves"), ("two-moves", false));
         assert_eq!(resolve_mode("normal"), ("normal", false));
         assert_eq!(resolve_mode("kill-held-input"), ("kill-held-input", false));
+    }
+
+    #[test]
+    fn pointer_check_steps_stay_on_screen_and_release_what_they_press() {
+        let steps = pointer_check_steps();
+        let mut names = std::collections::HashSet::new();
+        let (mut buttons_down, mut keys_down) = (0i32, 0i32);
+        for step in &steps {
+            assert!(names.insert(step.name), "step name used twice: {}", step.name);
+            for a in &step.actions {
+                match &a.cmd {
+                    EngineCommand::PointerMove { x, y } => {
+                        assert!((0.0..=1.0).contains(x) && (0.0..=1.0).contains(y));
+                    }
+                    EngineCommand::MouseButton { down, x, y, .. } => {
+                        assert!((0.0..=1.0).contains(x) && (0.0..=1.0).contains(y));
+                        buttons_down += if *down { 1 } else { -1 };
+                    }
+                    EngineCommand::Key { down, .. } => keys_down += if *down { 1 } else { -1 },
+                    _ => panic!("unexpected command in step {}", step.name),
+                }
+            }
+            // 每一步結束時不留按住的東西，hook 讀到的才是那一步的結果
+            assert_eq!(buttons_down, 0, "step {} leaves a button down", step.name);
+            assert_eq!(keys_down, 0, "step {} leaves a key down", step.name);
+        }
+        assert_eq!(steps[0].name, "baseline");
+        assert!(steps[0].actions.is_empty());
+    }
+
+    #[test]
+    fn hook_is_a_json_array_with_a_program_first() {
+        assert_eq!(parse_hook(None), None);
+        assert_eq!(parse_hook(Some("")), None);
+        assert_eq!(parse_hook(Some("[]")), None);
+        assert_eq!(parse_hook(Some("[\"\"]")), None);
+        assert_eq!(parse_hook(Some("pwsh -File x.ps1")), None);
+        assert_eq!(
+            parse_hook(Some(" [\"pwsh\", \"-File\", \"C:\\\\a b\\\\x.ps1\"] ")),
+            Some(vec!["pwsh".to_string(), "-File".to_string(), "C:\\a b\\x.ps1".to_string()])
+        );
     }
 
     #[test]

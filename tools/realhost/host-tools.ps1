@@ -1,7 +1,7 @@
 # Windows 代管機器上給 android_drive.py 和工作流程用的小工具：整理桌面、截主機畫面、讀游標位置、讀記事本內容。
 # 只在 CI 的拋棄式機器上跑。
 param(
-    [string]$Action = 'desktop',   # desktop | shot | cursor | notepad-text | activate | status | foreground | unfocus
+    [string]$Action = 'desktop',   # desktop | shot | cursor | probe | cursor-selftest | emit | notepad-text | activate | status | foreground | unfocus
     [string]$Path = ''
 )
 
@@ -83,6 +83,47 @@ public static class RhNative {
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X; public int Y; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CURSORINFO { public int cbSize; public int flags; public IntPtr hCursor; public POINT pt; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT { public uint type; public MOUSEINPUT mi; }
+
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")]
+    public static extern bool GetCursorInfo(ref CURSORINFO ci);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int index);
+
+    // 游標位置、看不看得到（flags：0 藏著、1 顯示、2 被觸控或筆壓掉）
+    public static string CursorState() {
+        POINT p;
+        bool ok = GetCursorPos(out p);
+        CURSORINFO ci = new CURSORINFO();
+        ci.cbSize = Marshal.SizeOf(typeof(CURSORINFO));
+        bool ok2 = GetCursorInfo(ref ci);
+        return "pos=" + p.X + "," + p.Y + " ok=" + ok + " info_flags=" + (ok2 ? ci.flags.ToString() : "unreadable")
+            + " mouse_present=" + GetSystemMetrics(19) + " screen=" + GetSystemMetrics(0) + "x" + GetSystemMetrics(1);
+    }
+
+    // 用 SendInput 送一個絕對座標的滑鼠移動（0 到 65535），回傳系統收了幾個事件
+    public static uint SendAbsoluteMove(int nx, int ny) {
+        INPUT[] a = new INPUT[1];
+        a[0].type = 0;
+        a[0].mi.dx = nx;
+        a[0].mi.dy = ny;
+        a[0].mi.dwFlags = 0x0001 | 0x8000;
+        return SendInput(1, a, Marshal.SizeOf(typeof(INPUT)));
     }
 
     public static int ForegroundPid() {
@@ -169,6 +210,32 @@ switch ($Action) {
         break
     }
 
+    'probe' {
+        # desktop-smoke 的 pointer-check 每一步之後叫這個：游標在哪、最前面的視窗是誰，順手存一張畫面
+        $step = ($Path -replace '[^A-Za-z0-9_-]', '')
+        $fg = [RhNative]::ForegroundPid()
+        $name = ''
+        if ($fg -gt 0) {
+            $fp = Get-Process -Id $fg -ErrorAction SilentlyContinue
+            if ($fp) { $name = $fp.ProcessName }
+        }
+        Write-Host "PROBE step=$step $([RhNative]::CursorState()) foreground=$name"
+        if ($step) { Screenshot (Join-Path $out "pc-$step.png") }
+        break
+    }
+    'cursor-selftest' {
+        # 這台機器上「被程式移動的游標」讀不讀得到：先直接設位置，再用 SendInput 送絕對移動，各讀一次
+        Write-Host "SELFTEST start $([RhNative]::CursorState())"
+        $r1 = [RhNative]::SetCursorPos(200, 150)
+        Start-Sleep -Milliseconds 200
+        Write-Host "SELFTEST after SetCursorPos(200,150) returned=$r1 $([RhNative]::CursorState())"
+        $n = [RhNative]::SendAbsoluteMove(49151, 16383)
+        $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        Start-Sleep -Milliseconds 200
+        Write-Host "SELFTEST after SendInput absolute (0.75,0.25) accepted=$n lasterror=$err $([RhNative]::CursorState())"
+        break
+    }
+    'emit' { Emit-Shot $Path; break }
     'notepad-text' {
         $p = Notepad-Process
         if (-not $p) { Write-Host 'NOTEPAD_TEXT_UNAVAILABLE: notepad is not running'; break }
