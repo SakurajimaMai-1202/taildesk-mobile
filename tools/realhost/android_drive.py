@@ -87,23 +87,50 @@ class Ui:
     def __init__(self, adb):
         self.adb = adb
         self.nodes = {}
+        self.sys_nodes = {}
         self.source = "none"
+        self.last_uia = ""
+        self.last_dumpsys = ""
 
     def refresh(self):
         self.nodes = {}
+        self.sys_nodes = {}
         for _ in range(3):
             out = self.adb.shell("uiautomator dump /sdcard/rh-ui.xml", timeout=25)
+            self.last_uia = out.strip()[:400]
             if "dumped to" in out:
                 xml = self.adb.run("exec-out", "cat", "/sdcard/rh-ui.xml", timeout=15)
                 if self._parse_xml(xml):
                     self.source = "uiautomator"
                     return True
+                if self.sys_nodes:
+                    # 畫面讀到了，只是最上面不是 TailDesk（例如系統對話框）；重讀也一樣
+                    break
             nap(0.7)
-        if self._parse_dumpsys(self.adb.shell("dumpsys activity top", timeout=20)):
+        self.last_dumpsys = self.adb.shell("dumpsys activity top", timeout=20)
+        if self._parse_dumpsys(self.last_dumpsys):
             self.source = "dumpsys"
             return True
         self.source = "none"
         return False
+
+    def diagnose(self):
+        """找不到元件時，把兩種讀法各拿到什麼印出來（不含欄位內容）。"""
+        say("uiautomator said: %r" % self.last_uia)
+        say("ids on screen outside the app: %s" % (" ".join(sorted(self.sys_nodes)[:30]) or "none"))
+        say("app ids found (%s): %s" % (self.source, " ".join(sorted(self.nodes)) or "none"))
+        text = self.last_dumpsys or ""
+        heads = [l.strip() for l in text.splitlines() if re.match(r"\s*(TASK|ACTIVITY) ", l)]
+        say("dumpsys activity top: %d characters; sections: %s" % (len(text), " || ".join(heads)[:600] or "none"))
+        block = self._app_block(text)
+        if "View Hierarchy" in block:
+            lines = block.split("View Hierarchy", 1)[1].splitlines()[:70]
+            say("-----BEGIN VIEW HIERARCHY (first %d lines)-----" % len(lines))
+            for line in lines:
+                say(line[:220])
+            say("-----END VIEW HIERARCHY-----")
+        else:
+            say("the app's section has no View Hierarchy part")
 
     def _parse_xml(self, xml):
         start = xml.find("<?xml")
@@ -117,7 +144,7 @@ class Ui:
             return False
         for n in root.iter("node"):
             rid = n.get("resource-id", "")
-            if not rid.startswith(PKG + ":id/"):
+            if not rid:
                 continue
             m = re.match(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", n.get("bounds", ""))
             if not m:
@@ -125,11 +152,27 @@ class Ui:
             l, t, r, b = map(int, m.groups())
             if r <= l or b <= t:
                 continue
-            self.nodes[rid.split("/", 1)[1]] = {"bounds": (l, t, r, b), "text": n.get("text", "")}
+            node = {"bounds": (l, t, r, b), "text": n.get("text", "")}
+            if rid.startswith(PKG + ":id/"):
+                self.nodes[rid.split("/", 1)[1]] = node
+            else:
+                # 別的套件（系統對話框等）：留完整的 id，用來認出擋在前面的東西
+                self.sys_nodes[rid] = node
         return bool(self.nodes)
+
+    @staticmethod
+    def _app_block(text):
+        """dumpsys activity top 每個 task 各列一段，順序不保證；只取 TailDesk 那一段。"""
+        blocks = re.split(r"(?m)^(?=\s*ACTIVITY )", text)
+        for b in blocks:
+            if re.match(r"\s*ACTIVITY %s/" % re.escape(PKG), b):
+                # 下一個 TASK 標頭之後不是這個 activity 的
+                return re.split(r"(?m)^\s*TASK ", b, 1)[0]
+        return ""
 
     def _parse_dumpsys(self, text):
         # 每一行：縮排 + 類別{雜湊 旗標 旗標 左,上-右,下 #id app:id/名字}，座標相對於上一層
+        text = self._app_block(text)
         if "View Hierarchy" not in text:
             return False
         part = text.split("View Hierarchy", 1)[1]
@@ -296,6 +339,69 @@ class Driver:
         say(self.adb.shell(cmd, timeout=40).strip().replace("\n", " | "))
         nap(2.5)
 
+    def focus_line(self):
+        out = self.adb.shell("dumpsys window windows", timeout=20)
+        m = re.search(r"mCurrentFocus=(.*)", out)
+        return m.group(1).strip() if m else ""
+
+    def blocking_dialog(self):
+        """擋在最前面的「沒有回應」或當掉對話框的標題；沒有就回空字串。"""
+        f = self.focus_line()
+        return f if re.search(r"Not Responding|isn't responding|has stopped|keeps stopping|Application Error", f) else ""
+
+    def settle(self, limit=150):
+        """模擬器剛開機、又跟建置搶 CPU 時，系統介面常會跳「沒有回應」。等它消掉、機器靜下來再動手。"""
+        t0 = time.time()
+        self.adb.shell("settings put global hide_error_dialogs 1")
+        tries = 0
+        while time.time() - t0 < limit * SLOW:
+            dlg = self.blocking_dialog()
+            load = (self.adb.shell("cat /proc/loadavg").split() or ["?"])[0]
+            if not dlg:
+                try:
+                    calm = float(load) < 6.0
+                except ValueError:
+                    calm = True
+                if calm:
+                    say("SETTLE: no dialog in front, load %s, after %.0f s" % (load, time.time() - t0))
+                    return True
+                nap(4.0)
+                continue
+            tries += 1
+            say("SETTLE: dialog in front: %s (load %s, try %d)" % (dlg[:120], load, tries))
+            self.ui.refresh()
+            wait = self.ui.sys_nodes.get("android:id/aerr_wait")
+            if wait:
+                l, t, r, b = wait["bounds"]
+                self.adb.shell("input tap %d %d" % ((l + r) // 2, (t + b) // 2))
+                say("SETTLE: tapped Wait")
+            elif tries <= 2:
+                # 讀不到按鈕位置：對話框的第二列大約在畫面寬 30%、高 55.5% 的地方
+                m = re.search(r"(\d+)x(\d+)", self.adb.shell("wm size"))
+                if m:
+                    w, h = int(m.group(1)), int(m.group(2))
+                    self.adb.shell("input tap %d %d" % (int(w * 0.30), int(h * 0.555)))
+                    say("SETTLE: tapped where Wait should be (uiautomator said %r)" % self.ui.last_uia[:120])
+            elif tries == 3:
+                say("SETTLE: closing system dialogs: " + self.adb.shell("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS").strip()[-80:])
+            else:
+                # 最後一招：讓沒回應的那個行程重開，對話框跟著消失
+                pkg = re.search(r"(?:Not Responding|Application Error): (\S+?)\}?$", dlg)
+                if pkg:
+                    say("SETTLE: restarting %s: %s" % (pkg.group(1), self.adb.shell("su 0 pkill -f " + pkg.group(1)).strip()[:120] or "ok"))
+            nap(5.0)
+        say("SETTLE: gave up after %.0f s; in front: %s" % (time.time() - t0, self.focus_line()[:120]))
+        return False
+
+    def still_connected(self):
+        """狀態標籤讀得到就看字；讀不到（只有版面）就問主機還有沒有這條連線，並照實寫是哪一種。"""
+        txt = self.ui.text("status_text")
+        if txt is not None:
+            return is_connected(txt)
+        st = self.host("status") if self.has_host() else ""
+        listed = bool(re.search(r"(?im)^\s*Sessions:\s*(?!none)\S", st))
+        return "status text unreadable; host lists a session: %s" % listed
+
     def state_line(self):
         page = "session" if self.ui.has("session_view") else ("connect" if self.ui.has("connect_button") else "?")
         bits = ["page=" + page, "ui=" + self.ui.source]
@@ -309,9 +415,19 @@ class Driver:
         """回傳 True（狀態標籤顯示 Connected）、False（沒連上）。"""
         say("---- connect attempt %s: %s ----" % (tag, base))
         self.launch(fresh=True)
-        if not self.ui.refresh() or not self.ui.has("host_input"):
-            say("connect page not found: " + self.state_line())
-            self.shot("rh-%s-no-connect-page" % tag)
+        found = False
+        for attempt in range(3):
+            if self.ui.refresh() and self.ui.has("host_input"):
+                found = True
+                break
+            say("connect page not found (look %d): %s; in front: %s" % (attempt + 1, self.state_line(), self.focus_line()[:120]))
+            if attempt == 0:
+                self.ui.diagnose()
+                self.shot("rh-%s-no-connect-page" % tag)
+            self.settle(limit=60)
+            if not self.app_alive() or PKG not in self.focus_line():
+                self.launch(fresh=False)
+        if not found:
             return False
         self.shot("rh-%s-00-connect-empty" % tag)
         self.tap("host_input")
@@ -472,7 +588,7 @@ class Driver:
         self.shot("rh-15-session-landscape")
         ok = self.ui.refresh()
         say("after rotation: " + (self.state_line() if ok else "ui unreadable"))
-        results["STILL_CONNECTED_AFTER_ROTATION"] = is_connected(self.ui.text("status_text"))
+        results["STILL_CONNECTED_AFTER_ROTATION"] = self.still_connected()
 
         # 橫向錄一小段真的連線畫面：一邊移動指標一邊打第二句
         try:
@@ -487,7 +603,7 @@ class Driver:
         nap(12)
         ok = self.ui.refresh()
         say("after holding: " + (self.state_line() if ok else "ui unreadable"))
-        results["STILL_CONNECTED_AT_END"] = is_connected(self.ui.text("status_text"))
+        results["STILL_CONNECTED_AT_END"] = self.still_connected()
         self.shot("rh-17-session-end")
 
         # 中斷
@@ -665,6 +781,7 @@ def main():
         say("emulator can reach the host port: " + d.adb.shell(
             "toybox nc -w 3 %s %s < /dev/null > /dev/null 2>&1; echo nc-exit=$?" % (ip, port), timeout=15).strip()[:200])
 
+        d.settle()
         connected = d.connect(base, token, "a")
         via = base
         alt = "http://%s:%s" % (args.alt_host, port)
