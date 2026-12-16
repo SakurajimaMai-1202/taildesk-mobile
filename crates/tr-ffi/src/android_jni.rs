@@ -1,17 +1,106 @@
 //! Android JNI 橋接入口 (綁定 SurfaceView -> ANativeWindow -> AMediaCodec)
+//!
+//! 這個檔案還沒有在 Android 上建置或執行過；在桌面主機上只用 `host-typecheck` 做過型別檢查。
+//!
+//! 有多載的方法（startAndroidSession、wheel）用帶參數簽名的 JNI 長名稱匯出，
+//! 這樣舊的兩個參數宣告和新的宣告都各自對到正確的函式，不會把少傳的參數讀成垃圾。
 
+use crate::android_decoder::AndroidHardwareDecoder;
+use crate::decoder_logic::{FollowUp, error_kind, follow_up};
+use crate::jni_logic::{attempt_from_java, dimension_from_java, listener, point_for_java, rect_for_java, to_java_int};
 use crate::*;
-use crate::android_decoder::{AndroidDecodeStatus, AndroidHardwareDecoder};
-use jni::JNIEnv;
-use jni::objects::{JClass, JObject, JString};
-use jni::sys::{jboolean, jfloat, jint, jlong, jstring};
-use std::sync::{Arc, Mutex};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong, jstring};
+use jni::{JNIEnv, JavaVM};
+use std::sync::Arc;
 use tr_rtc::engine::EngineCommander;
 
+/// 呼叫一次 Listener 方法最多會建立幾個區域參考（一個字串，留一點餘裕）
+const LISTENER_LOCAL_REFS: i32 = 8;
+
+fn lock_decoder(decoder: &Mutex<AndroidHardwareDecoder>) -> MutexGuard<'_, AndroidHardwareDecoder> {
+    decoder.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Kotlin 那邊的 `NativeBridge.Listener`。方法都在 IO 執行緒上被呼叫。
+struct JavaListener {
+    vm: JavaVM,
+    target: GlobalRef,
+}
+
+impl JavaListener {
+    fn new(env: &JNIEnv<'_>, listener: &JObject<'_>) -> Option<Self> {
+        if listener.is_null() {
+            return None;
+        }
+        let vm = env.get_java_vm().ok()?;
+        let target = env.new_global_ref(listener).ok()?;
+        Some(Self { vm, target })
+    }
+
+    /// 把 IO 執行緒掛到 JVM 上（執行緒結束時會自己卸下）再呼叫。
+    /// JNI 錯誤、Java 例外和 panic 都在這裡收掉，不會傳回 IO 迴圈。
+    fn call(&self, f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::Result<()>) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            let Ok(mut env) = self.vm.attach_current_thread_permanently() else {
+                return;
+            };
+            let _ = env.with_local_frame(LISTENER_LOCAL_REFS, |env| f(env, self.target.as_obj()));
+            if env.exception_check().unwrap_or(false) {
+                let _ = env.exception_describe();
+                let _ = env.exception_clear();
+            }
+        }));
+    }
+
+    fn call_ints(&self, method: (&str, &str), values: &[i32]) {
+        self.call(|env, obj| {
+            let args: Vec<JValue<'_, '_>> = values.iter().map(|v| JValue::Int(*v)).collect();
+            env.call_method(obj, method.0, method.1, &args).map(|_| ())
+        });
+    }
+
+    fn call_int_string(&self, method: (&str, &str), kind: i32, text: &str) {
+        self.call(|env, obj| {
+            let jtext = env.new_string(text)?;
+            env.call_method(obj, method.0, method.1, &[JValue::Int(kind), JValue::Object(&jtext)])
+                .map(|_| ())
+        });
+    }
+
+    fn connection_state(&self, connected: bool) {
+        self.call(|env, obj| {
+            let (name, sig) = listener::ON_CONNECTION_STATE;
+            env.call_method(obj, name, sig, &[JValue::Bool(u8::from(connected))]).map(|_| ())
+        });
+    }
+}
+
 struct AndroidCallbacks {
-    decoder: Arc<Mutex<Option<AndroidHardwareDecoder>>>,
+    decoder: Arc<Mutex<AndroidHardwareDecoder>>,
     /// IO 執行緒開始時拿到的命令入口。不存 handle 的位址：handle 被 destroy 之後位址就不能用了
     commander: Option<EngineCommander>,
+    listener: Option<JavaListener>,
+    reported_size: Option<(u32, u32)>,
+}
+
+impl AndroidCallbacks {
+    fn send(&self, cmd: EngineCommand) {
+        if let Some(commander) = &self.commander {
+            commander.send(cmd);
+        }
+    }
+
+    /// SPS 和解碼器的輸出格式都會報大小，一樣的只往上報一次
+    fn report_size(&mut self, size: (u32, u32)) {
+        if self.reported_size == Some(size) {
+            return;
+        }
+        self.reported_size = Some(size);
+        if let Some(l) = &self.listener {
+            l.call_ints(listener::ON_VIDEO_SIZE, &[to_java_int(size.0), to_java_int(size.1)]);
+        }
+    }
 }
 
 impl SessionCallbacks for AndroidCallbacks {
@@ -20,20 +109,79 @@ impl SessionCallbacks for AndroidCallbacks {
     }
 
     fn on_video_frame(&mut self, annexb: &[u8], au: &ParsedAccessUnit<'_>, pts_90khz: u64) {
-        if let Ok(mut guard) = self.decoder.lock() {
-            if let Some(dec) = guard.as_mut() {
-                let st = unsafe { dec.decode_access_unit(annexb, au, pts_90khz) };
-                if matches!(st, AndroidDecodeStatus::FirstFrameRenderedToSurface) {
-                    if let Some(commander) = &self.commander {
-                        commander.send(EngineCommand::NotifyFirstFrameDecoded);
-                    }
+        // 鎖只包住解碼那一下，回呼 Kotlin 時不持鎖
+        let outcome = {
+            let mut decoder = lock_decoder(&self.decoder);
+            unsafe { decoder.decode_access_unit(annexb, au, pts_90khz) }
+        };
+        if outcome.first_frame_rendered {
+            self.send(EngineCommand::NotifyFirstFrameDecoded);
+        }
+        if let Some(size) = outcome.output_size {
+            self.report_size(size);
+        }
+        match follow_up(outcome.status) {
+            FollowUp::Nothing => {}
+            FollowUp::RequestKeyframe => self.send(EngineCommand::RequestKeyframe),
+            FollowUp::ReportDecoderError { kind, message } => {
+                if let Some(l) = &self.listener {
+                    l.call_int_string(listener::ON_ERROR, kind, &message);
                 }
             }
         }
     }
-    fn on_host_message(&mut self, _msg: InboundHostMessage) {}
-    fn on_connection_state(&mut self, _connected: bool) {}
-    fn on_error(&mut self, _reason: String) {}
+
+    fn on_host_message(&mut self, msg: InboundHostMessage) {
+        let Some(l) = &self.listener else {
+            return;
+        };
+        let (kind, detail) = match msg {
+            InboundHostMessage::CursorShape { cursor, .. } => (event_kind::CURSOR_SHAPE, cursor),
+            InboundHostMessage::DisplayConfigurationChanged => {
+                (event_kind::DISPLAY_CHANGED, "display-changed".to_string())
+            }
+            InboundHostMessage::SasResult { ok: true, .. } => (event_kind::SAS_OK, "sas-ok".to_string()),
+            InboundHostMessage::SasResult { ok: false, .. } => (event_kind::SAS_FAIL, "sas-failed".to_string()),
+            InboundHostMessage::CursorEmbedded { embedded, .. } => {
+                (event_kind::CURSOR_EMBEDDED, if embedded { "1" } else { "0" }.to_string())
+            }
+            _ => return,
+        };
+        l.call_int_string(listener::ON_HOST_MESSAGE, kind, &detail);
+    }
+
+    fn on_connection_state(&mut self, connected: bool) {
+        if let Some(l) = &self.listener {
+            l.connection_state(connected);
+        }
+    }
+
+    fn on_error(&mut self, reason: String) {
+        if let Some(l) = &self.listener {
+            l.call_int_string(listener::ON_ERROR, error_kind::ENGINE, &reason);
+        }
+    }
+
+    fn on_session_ended(&mut self, reason: SessionEndReason) {
+        if let Some(l) = &self.listener {
+            l.call_ints(listener::ON_SESSION_ENDED, &[reason.code()]);
+        }
+    }
+
+    fn on_text_not_sent(&mut self, count: u32) {
+        if let Some(l) = &self.listener {
+            l.call_ints(listener::ON_TEXT_NOT_SENT, &[to_java_int(count)]);
+        }
+    }
+
+    fn on_video_size(&mut self, width: u32, height: u32) {
+        self.report_size((width, height));
+    }
+}
+
+/// SAFETY：呼叫端（Kotlin）保證 handle 來自 prepareSession 而且還沒 destroySession
+unsafe fn handle_ref<'a>(handle: jlong) -> Option<&'a TrSessionHandle> {
+    unsafe { (handle as *const TrSessionHandle).as_ref() }
 }
 
 #[unsafe(no_mangle)]
@@ -45,6 +193,7 @@ pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_probeInterfacesJson
     env.new_string(json).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
 }
 
+/// 回傳 "handle|sdp" 這樣的一個字串
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_prepareSession<'a>(
     mut env: JNIEnv<'a>,
@@ -53,7 +202,7 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_prepareSessi
     explicit_bind: jboolean,
     hint_ip: JString<'a>,
     hevc_level: jint,
-) -> jobjectArray_or_handle::JLongWithSdp<'a> {
+) -> jstring {
     let hint_str: Option<String> = env.get_string(&hint_ip).ok().map(Into::into);
     let c_hint = hint_str.and_then(|s| CString::new(s).ok());
     let mut sdp_ptr: *mut c_char = ptr::null_mut();
@@ -77,10 +226,7 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_prepareSessi
     env.new_string(out_str).map(|s| s.into_raw()).unwrap_or(ptr::null_mut())
 }
 
-mod jobjectArray_or_handle {
-    pub type JLongWithSdp<'a> = jni::sys::jstring;
-}
-
+/// surface 傳 null 代表 Surface 沒了：解碼器會被放掉，下次接上之後從關鍵幀重新開始
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_attachSurface<'a>(
     env: JNIEnv<'a>,
@@ -89,45 +235,86 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_attachSurfac
     surface: JObject<'a>,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if handle == 0 {
+        let Some(h) = (unsafe { handle_ref(handle) }) else {
             return;
-        }
-        let h = unsafe { &*(handle as *const TrSessionHandle) };
+        };
         let win = if !surface.is_null() {
             unsafe { ndk_sys::ANativeWindow_fromSurface(env.get_native_interface(), surface.as_raw()) }
         } else {
             ptr::null_mut()
         };
-        if let Ok(mut g) = h.android_surface.lock() {
-            match g.as_mut() {
-                Some(dec) => unsafe { dec.update_surface(win) },
-                None if !win.is_null() => *g = Some(AndroidHardwareDecoder::new(win)),
-                _ => {}
-            }
+        let needs_keyframe = {
+            let mut decoder = lock_decoder(&h.android_decoder);
+            unsafe { decoder.update_surface(win) }
+        };
+        // 解碼器的鎖放開之後才送命令。工作階段還沒啟動時這是空動作
+        if needs_keyframe {
+            h.send(EngineCommand::RequestKeyframe);
         }
     }));
 }
 
+/// App 在 offer 裡要求的畫面大小。只在 SPS 讀不出大小時拿來設定解碼器
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_startAndroidSession<'a>(
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_setRequestedViewport(
+    _env: JNIEnv<'_>,
+    _cls: JClass<'_>,
+    handle: jlong,
+    width: jint,
+    height: jint,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(h) = unsafe { handle_ref(handle) } {
+            lock_decoder(&h.android_decoder)
+                .set_requested_viewport(dimension_from_java(width), dimension_from_java(height));
+        }
+    }));
+}
+
+fn start_android(env: &mut JNIEnv<'_>, handle: jlong, answer_sdp: &JString<'_>, listener: Option<JavaListener>) -> jint {
+    let Some(h) = (unsafe { handle_ref(handle) }) else {
+        return start_status::NULL_ARGUMENT;
+    };
+    let Ok(ans): Result<String, _> = env.get_string(answer_sdp).map(Into::into) else {
+        return start_status::BAD_UTF8;
+    };
+    let cb = AndroidCallbacks {
+        decoder: Arc::clone(&h.android_decoder),
+        commander: None,
+        listener,
+        reported_size: None,
+    };
+    h.start(&ans, cb)
+}
+
+/// `external fun startAndroidSession(handle: Long, answerSdp: String): Int`（沒有 Listener 的舊宣告）
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_startAndroidSession__JLjava_lang_String_2<
+    'a,
+>(
     mut env: JNIEnv<'a>,
     _cls: JClass<'a>,
     handle: jlong,
     answer_sdp: JString<'a>,
 ) -> jint {
+    catch_unwind(AssertUnwindSafe(|| start_android(&mut env, handle, &answer_sdp, None)))
+        .unwrap_or(start_status::PANIC)
+}
+
+/// `external fun startAndroidSession(handle: Long, answerSdp: String, listener: Listener?): Int`
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_startAndroidSession__JLjava_lang_String_2Lcom_taildesk_mobile_NativeBridge_00024Listener_2<
+    'a,
+>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    handle: jlong,
+    answer_sdp: JString<'a>,
+    listener: JObject<'a>,
+) -> jint {
     catch_unwind(AssertUnwindSafe(|| {
-        if handle == 0 {
-            return start_status::NULL_ARGUMENT;
-        }
-        let h = unsafe { &*(handle as *const TrSessionHandle) };
-        let Ok(ans): Result<String, _> = env.get_string(&answer_sdp).map(Into::into) else {
-            return start_status::BAD_UTF8;
-        };
-        let cb = AndroidCallbacks {
-            decoder: Arc::clone(&h.android_surface),
-            commander: None,
-        };
-        h.start(&ans, cb)
+        let java_listener = JavaListener::new(&env, &listener);
+        start_android(&mut env, handle, &answer_sdp, java_listener)
     }))
     .unwrap_or(start_status::PANIC)
 }
@@ -153,11 +340,15 @@ pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_mouseButton(
     x: jfloat,
     y: jfloat,
 ) {
-    tr_session_mouse_button(handle as *mut TrSessionHandle, down != 0, btn as u8, x, y);
+    // 超出 u8 的按鍵編號不能截斷成別的按鍵
+    if let Ok(button) = u8::try_from(btn) {
+        tr_session_mouse_button(handle as *mut TrSessionHandle, down != 0, button, x, y);
+    }
 }
 
+/// `external fun wheel(handle: Long, dx: Float, dy: Float)`（舊宣告，單位固定是像素）
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_wheel(
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_wheel__JFF(
     _env: JNIEnv<'_>,
     _cls: JClass<'_>,
     handle: jlong,
@@ -165,6 +356,19 @@ pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_wheel(
     dy: jfloat,
 ) {
     tr_session_wheel(handle as *mut TrSessionHandle, dx, dy, true);
+}
+
+/// `external fun wheel(handle: Long, dx: Float, dy: Float, pixelUnits: Boolean)`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_wheel__JFFZ(
+    _env: JNIEnv<'_>,
+    _cls: JClass<'_>,
+    handle: jlong,
+    dx: jfloat,
+    dy: jfloat,
+    pixel_units: jboolean,
+) {
+    tr_session_wheel(handle as *mut TrSessionHandle, dx, dy, pixel_units != 0);
 }
 
 #[unsafe(no_mangle)]
@@ -186,6 +390,26 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendKey<'a>(
     }
 }
 
+/// 修飾鍵位元：Shift 1、Ctrl 2、Alt 4、Meta 8、CapsLock 16
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_setModifiers(
+    _env: JNIEnv<'_>,
+    _cls: JClass<'_>,
+    handle: jlong,
+    mods: jint,
+) {
+    tr_session_set_modifiers(handle as *mut TrSessionHandle, (mods & 0xff) as u8);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_requestKeyframe(
+    _env: JNIEnv<'_>,
+    _cls: JClass<'_>,
+    handle: jlong,
+) {
+    tr_session_request_keyframe(handle as *mut TrSessionHandle);
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendText<'a>(
     mut env: JNIEnv<'a>,
@@ -201,6 +425,30 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendText<'a>
     }
 }
 
+/// platform 是 `/api/status` 的 `platform`（"macos"、"windows"、"linux"）；不認得的當成不知道
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_setHostPlatform<'a>(
+    mut env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    handle: jlong,
+    platform: JString<'a>,
+) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let Some(h) = (unsafe { handle_ref(handle) }) else {
+            return;
+        };
+        let parsed = if platform.is_null() {
+            HostPlatform::Unknown
+        } else {
+            match env.get_string(&platform) {
+                Ok(s) => HostPlatform::from_status(&String::from(s)),
+                Err(_) => HostPlatform::Unknown,
+            }
+        };
+        h.set_host_platform(parsed);
+    }));
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendSas(
     _env: JNIEnv<'_>,
@@ -208,6 +456,66 @@ pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_sendSas(
     handle: jlong,
 ) {
     tr_session_send_sas(handle as *mut TrSessionHandle);
+}
+
+/// 回 -1 代表不要再重連
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_reconnectDelayMs(
+    _env: JNIEnv<'_>,
+    _cls: JClass<'_>,
+    attempt: jint,
+    is_direct_mode: jboolean,
+) -> jlong {
+    tr_reconnect_delay_ms(attempt_from_java(attempt), is_direct_mode != 0)
+}
+
+fn float_array(env: &JNIEnv<'_>, values: Option<&[f32]>) -> jfloatArray {
+    let Some(values) = values else {
+        return ptr::null_mut();
+    };
+    let Ok(array) = env.new_float_array(values.len() as i32) else {
+        return ptr::null_mut();
+    };
+    if env.set_float_array_region(&array, 0, values).is_err() {
+        return ptr::null_mut();
+    }
+    array.into_raw()
+}
+
+/// 回 `[x, y, width, height]`；參數不合理回 null
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_videoRectInView<'a>(
+    env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    video_w: jint,
+    video_h: jint,
+    view_w: jfloat,
+    view_h: jfloat,
+) -> jfloatArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let rect = rect_for_java(video_w, video_h, view_w, view_h);
+        float_array(&env, rect.as_ref().map(<[f32; 4]>::as_slice))
+    }))
+    .unwrap_or(ptr::null_mut())
+}
+
+/// 回 `[xNorm, yNorm, inside]`，inside 是 1（在畫面上）或 0（在黑邊上）；參數不合理回 null
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_taildesk_mobile_NativeBridge_viewPointToVideo<'a>(
+    env: JNIEnv<'a>,
+    _cls: JClass<'a>,
+    video_w: jint,
+    video_h: jint,
+    view_w: jfloat,
+    view_h: jfloat,
+    view_x: jfloat,
+    view_y: jfloat,
+) -> jfloatArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let point = point_for_java(video_w, video_h, view_w, view_h, view_x, view_y);
+        float_array(&env, point.as_ref().map(<[f32; 3]>::as_slice))
+    }))
+    .unwrap_or(ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]

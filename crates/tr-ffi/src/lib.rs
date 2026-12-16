@@ -1,6 +1,7 @@
 #[cfg(any(target_os = "android", feature = "host-typecheck"))]
 pub mod android_decoder;
 pub mod decoder_logic;
+pub mod jni_logic;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::net::IpAddr;
@@ -60,8 +61,9 @@ struct SessionState {
 /// destroy 會釋放這塊記憶體，呼叫端要保證它和其他呼叫不同時發生、之後也不再用這個指標。
 pub struct TrSessionHandle {
     state: Mutex<SessionState>,
+    /// 解碼器和 Surface。IO 執行緒的回呼也握著同一份，所以是 Arc
     #[cfg(any(target_os = "android", feature = "host-typecheck"))]
-    android_surface: std::sync::Arc<std::sync::Mutex<Option<android_decoder::AndroidHardwareDecoder>>>,
+    android_decoder: std::sync::Arc<Mutex<android_decoder::AndroidHardwareDecoder>>,
 }
 
 impl TrSessionHandle {
@@ -73,7 +75,7 @@ impl TrSessionHandle {
                 host_platform: HostPlatform::Unknown,
             }),
             #[cfg(any(target_os = "android", feature = "host-typecheck"))]
-            android_surface: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            android_decoder: std::sync::Arc::new(Mutex::new(android_decoder::AndroidHardwareDecoder::new())),
         }
     }
 
