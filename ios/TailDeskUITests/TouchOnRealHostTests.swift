@@ -14,13 +14,16 @@
 //   * 每個手勢前後的時間記在 steps.jsonl（Unix 秒，跟主機監看視窗的記錄檔同一個時鐘），
 //     腳本拿這兩個時間去對監看視窗的記錄
 //
-// 找畫面上的東西不靠介面語言：用座標、元件種類和左右順序；按鍵列的 "Escape" 是程式裡寫死的英文無障礙名稱。
+// 找畫面上的東西不靠介面語言：用座標、元件種類和左右順序；按鍵列的 "Escape" 是程式裡寫死的英文無障礙名稱，
+// 遠端畫面的名字是 remote_session（accessibilityIdentifier）。
+// 多指手勢（雙指點一下、雙指一起移動）用合成的觸控事件，原因寫在「多指手勢」那一段。
 // 觸控對應（單指移動＝游標、點一下＝左鍵、雙指點一下＝右鍵、長按再拖＝按住左鍵拖、雙指移動＝滾輪）
 // 寫在 ios/TailDesk/RemoteSessionView.swift。
 //
 // 這個檔案沒有在 Mac 上編譯過（寫的時候手邊沒有 Xcode），第一次是在 CI 的 runner 上編譯。
 
 import Foundation
+import ObjectiveC
 import XCTest
 
 final class TouchOnRealHostTests: XCTestCase {
@@ -224,6 +227,157 @@ final class TouchOnRealHostTests: XCTestCase {
         return element.exists && element.isHittable
     }
 
+    // MARK: 多指手勢
+    // XCUITest 公開的多指手勢（twoFingerTap、pinch）對著 XCUIApplication 做的時候，在這個畫面上算不出座標：
+    //   "Failed to unable to compute coordinates for gesture after 5 attempts"
+    // 而且這種失敗會直接中止整個測試（continueAfterFailure 管不到）。
+    // 所以多指手勢改用 XCTest 自己合成觸控事件的那一層（XCPointerEventPath、XCSynthesizedEventRecord，
+    // Appium 的 WebDriverAgent 也是用這兩個類別做多指手勢）。它們不是公開 API，所以每一步都先問有沒有，
+    // 沒有就回報原因，不會讓測試當掉；這段只在測試 target 裡，不會進 App。
+
+    private typealias AllocFn = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>?
+    private typealias PathInitFn = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>?
+    private typealias PathMoveFn = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+    private typealias PathLiftFn = @convention(c) (AnyObject, Selector, Double) -> Void
+    private typealias RecordInitFn = @convention(c) (AnyObject, Selector, NSString, Int) -> Unmanaged<AnyObject>?
+    private typealias RecordAddFn = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+    private typealias RecordSynthFn = @convention(c) (AnyObject, Selector, AutoreleasingUnsafeMutablePointer<NSError?>?) -> Bool
+
+    private func allocate(_ cls: AnyClass) -> AnyObject? {
+        let selector = NSSelectorFromString("alloc")
+        guard let method = class_getClassMethod(cls, selector) else { return nil }
+        let fn = unsafeBitCast(method_getImplementation(method), to: AllocFn.self)
+        // 故意不交給 ARC 管（takeUnretainedValue）：測試裡漏幾個小物件沒關係，多放一次會當掉
+        return fn(cls, selector)?.takeUnretainedValue()
+    }
+
+    private func implementation(_ cls: AnyClass, _ name: String) -> (Selector, IMP)? {
+        let selector = NSSelectorFromString(name)
+        guard let method = class_getInstanceMethod(cls, selector) else { return nil }
+        return (selector, method_getImplementation(method))
+    }
+
+    /// 合成一個多指手勢。fingers 裡每一根手指是一串（時間、螢幕座標），第一點落下、中間移動、最後一點的時間抬起。
+    /// 回傳 nil 代表送出去了，否則是原因（"failed: ..."）
+    @MainActor
+    private func synthesize(name: String, fingers: [[(Double, CGPoint)]]) -> String? {
+        guard let pathClass: AnyClass = NSClassFromString("XCPointerEventPath"),
+              let recordClass: AnyClass = NSClassFromString("XCSynthesizedEventRecord") else {
+            return "failed: XCPointerEventPath / XCSynthesizedEventRecord not found in this XCTest"
+        }
+        guard let pathInit = implementation(pathClass, "initForTouchAtPoint:offset:"),
+              let pathMove = implementation(pathClass, "moveToPoint:atOffset:"),
+              let pathLift = implementation(pathClass, "liftUpAtOffset:"),
+              let recordInit = implementation(recordClass, "initWithName:interfaceOrientation:"),
+              let recordAdd = implementation(recordClass, "addPointerEventPath:") else {
+            return "failed: the event synthesis classes do not have the expected methods"
+        }
+        let pathInitFn = unsafeBitCast(pathInit.1, to: PathInitFn.self)
+        let pathMoveFn = unsafeBitCast(pathMove.1, to: PathMoveFn.self)
+        let pathLiftFn = unsafeBitCast(pathLift.1, to: PathLiftFn.self)
+        let recordInitFn = unsafeBitCast(recordInit.1, to: RecordInitFn.self)
+        let recordAddFn = unsafeBitCast(recordAdd.1, to: RecordAddFn.self)
+
+        guard let rawRecord = allocate(recordClass),
+              // 1 = UIInterfaceOrientation.portrait；多指手勢只在直向做
+              let record = recordInitFn(rawRecord, recordInit.0, name as NSString, 1)?.takeUnretainedValue() else {
+            return "failed: could not create the event record"
+        }
+        for finger in fingers {
+            guard let first = finger.first, let last = finger.last else { continue }
+            guard let rawPath = allocate(pathClass),
+                  let path = pathInitFn(rawPath, pathInit.0, first.1, first.0)?.takeUnretainedValue() else {
+                return "failed: could not create a touch path"
+            }
+            for sample in finger.dropFirst() {
+                pathMoveFn(path, pathMove.0, sample.1, sample.0)
+            }
+            pathLiftFn(path, pathLift.0, last.0 + 0.02)
+            recordAddFn(record, recordAdd.0, path)
+        }
+        // 送出去有兩條路，先試事件紀錄自己的 synthesizeWithError:，沒有或失敗再交給裝置的事件合成器
+        var firstProblem = "XCSynthesizedEventRecord has no synthesizeWithError:"
+        if let recordSynth = implementation(recordClass, "synthesizeWithError:") {
+            let recordSynthFn = unsafeBitCast(recordSynth.1, to: RecordSynthFn.self)
+            var error: NSError?
+            if recordSynthFn(record, recordSynth.0, &error) { return nil }
+            firstProblem = "synthesizeWithError: returned false (" + (error?.localizedDescription ?? "no error") + ")"
+        }
+        if let secondProblem = synthesizeThroughDevice(record) {
+            return "failed: " + firstProblem + "; " + secondProblem
+        }
+        return nil
+    }
+
+    private final class Flag: @unchecked Sendable {
+        var done = false
+        var ok = false
+    }
+
+    /// 第二條路：[[XCUIDevice sharedDevice] eventSynthesizer] synthesizeEvent:completion:
+    @MainActor
+    private func synthesizeThroughDevice(_ record: AnyObject) -> String? {
+        let device: NSObject = XCUIDevice.shared
+        let getter = NSSelectorFromString("eventSynthesizer")
+        guard device.responds(to: getter),
+              let synthesizer = device.perform(getter)?.takeUnretainedValue() as? NSObject else {
+            return "XCUIDevice has no eventSynthesizer"
+        }
+        let selector = NSSelectorFromString("synthesizeEvent:completion:")
+        guard synthesizer.responds(to: selector) else {
+            return "the event synthesizer has no synthesizeEvent:completion:"
+        }
+        let flag = Flag()
+        // 第二個參數是 NSError：當成不透明的指標收下、不去碰它，有沒有錯只看它是不是空的。
+        // 這個 block 可能在別的執行緒被叫到，所以標 @Sendable，不跟著主執行緒走
+        let completion: @convention(block) @Sendable (Bool, UnsafeRawPointer?) -> Void = { _, error in
+            flag.ok = (error == nil)
+            flag.done = true
+        }
+        _ = synthesizer.perform(selector, with: record, with: unsafeBitCast(completion, to: AnyObject.self))
+        let deadline = Date().addingTimeInterval(8)
+        while !flag.done && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        if !flag.done { return "synthesizeEvent:completion: did not call back within 8 s" }
+        if !flag.ok { return "synthesizeEvent:completion: reported failure" }
+        return nil
+    }
+
+    /// 遠端畫面在螢幕上的位置（App 裡給它的名字是 remote_session）；找不到就用整個 App 的框
+    @MainActor
+    private func sessionFrame() -> CGRect {
+        let element: XCUIElement = app.otherElements["remote_session"]
+        if element.exists {
+            let frame = element.frame
+            if frame.width > 100, frame.height > 100 { return frame }
+        }
+        return app.frame
+    }
+
+    /// 雙指點一下：兩根手指同時落下、不動、80 毫秒後抬起
+    @MainActor
+    private func twoFingerTapSynth(at center: CGPoint) -> String? {
+        let a = CGPoint(x: center.x - 28, y: center.y)
+        let b = CGPoint(x: center.x + 28, y: center.y)
+        return synthesize(name: "two finger tap", fingers: [[(0.0, a), (0.08, a)], [(0.0, b), (0.08, b)]])
+    }
+
+    /// 雙指一起往下移：這就是 App 的捲動手勢
+    @MainActor
+    private func twoFingerPanSynth(from center: CGPoint, dy: CGFloat) -> String? {
+        var left: [(Double, CGPoint)] = []
+        var right: [(Double, CGPoint)] = []
+        let count = 12
+        for i in 0...count {
+            let t = 0.05 * Double(i)
+            let y = center.y + dy * CGFloat(i) / CGFloat(count)
+            left.append((t, CGPoint(x: center.x - 28, y: y)))
+            right.append((t, CGPoint(x: center.x + 28, y: y)))
+        }
+        return synthesize(name: "two finger pan", fingers: [left, right])
+    }
+
     // MARK: 測試本體
 
     @MainActor
@@ -269,9 +423,17 @@ final class TouchOnRealHostTests: XCTestCase {
 
         // 游標從畫面正中央開始算，監看視窗也在主機螢幕正中央，所以點擊會落在它裡面。
         // 雙指點一下要當這次連線的第一個手勢再做一次（跟後面那次比較：見 RemoteSessionView 的 movedBeyondTap）
+        let canvas: CGRect = sessionFrame()
+        let canvasCenter = CGPoint(x: canvas.midX, y: canvas.minY + canvas.height * 0.45)
+        record(step: "session_frame", t0: now(), t1: now(), ok: true,
+               note: "remote view frame \(Int(canvas.minX)),\(Int(canvas.minY)) \(Int(canvas.width))x\(Int(canvas.height))")
+        var synthWorks = true
         step("two_finger_tap_first") {
-            app.twoFingerTap()
-            return "two-finger tap on the app element, first gesture of the session"
+            if let why = twoFingerTapSynth(at: canvasCenter) {
+                synthWorks = false
+                return why
+            }
+            return "two-finger tap (synthesized touches), first gesture of the session"
         }
 
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
@@ -294,8 +456,9 @@ final class TouchOnRealHostTests: XCTestCase {
         mark("03-hook-typed")
 
         step("two_finger_tap_after_tap") {
-            app.twoFingerTap()
-            return "two-finger tap after other gestures"
+            guard synthWorks else { return "skipped: touch synthesis is not available" }
+            if let why = twoFingerTapSynth(at: canvasCenter) { return why }
+            return "two-finger tap (synthesized touches) after other gestures"
         }
 
         step("long_press_drag") {
@@ -304,11 +467,11 @@ final class TouchOnRealHostTests: XCTestCase {
             return "press 0.8 s, then drag by (-30, -20) points"
         }
 
-        // XCUITest 沒有公開的「雙指平移」，所以捲動手勢本身沒有測。
-        // 這裡用雙指張開（兩根手指都在動）看主機有沒有收到滾輪事件；用張開不用捏合，免得手指碰到螢幕底邊
-        step("pinch_open") {
-            app.pinch(withScale: 1.5, velocity: 1.5)
-            return "two-finger pinch open on the app element (not a scroll gesture)"
+        // 雙指一起往下移 90 點：App 的捲動手勢，主機應該收到滾輪事件
+        step("two_finger_pan", settle: 1.0) {
+            guard synthWorks else { return "skipped: touch synthesis is not available" }
+            if let why = twoFingerPanSynth(from: canvasCenter, dy: 90) { return why }
+            return "two fingers moved down by 90 points together (synthesized touches)"
         }
         mark("04-pointer")
 
@@ -380,6 +543,18 @@ final class TouchOnRealHostTests: XCTestCase {
 
         XCUIDevice.shared.orientation = .portrait
         pause(0.8)
+
+        // 合成觸控用不了的時候，最後才試公開的 API（對著遠端畫面這個元件，不是整個 App）。
+        // 放最後是因為它失敗會中止測試；這時候監看視窗已經收起來了，這一步只看手勢做不做得出來
+        if !synthWorks {
+            let target: XCUIElement = app.otherElements["remote_session"]
+            let found: Bool = target.exists
+            record(step: "public_two_finger_tap_start", t0: now(), t1: now(), ok: found, note: found ? "remote_session element found" : "skipped: remote_session element not found")
+            if found {
+                target.twoFingerTap()
+                record(step: "public_two_finger_tap", t0: now(), t1: now(), ok: true, note: "XCUIElement.twoFingerTap() on the remote view returned")
+            }
+        }
         mark("done", timeout: 5)
     }
 }

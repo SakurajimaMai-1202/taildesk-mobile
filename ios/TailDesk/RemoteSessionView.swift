@@ -86,6 +86,8 @@ final class RemoteTouchCanvasView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
+        // UI 測試靠這個名字找到遠端畫面（多指手勢要對著一個具體的元件做）；不影響 VoiceOver
+        accessibilityIdentifier = "remote_session"
         backgroundColor = .black
         layer.addSublayer(pipeline.displayLayer)
 

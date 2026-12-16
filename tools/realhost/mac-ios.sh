@@ -730,14 +730,20 @@ else:
         line += " " + where(s)
     out(line.rstrip())
 
-s, rows, why = window("pinch_open")
+s, rows, why = window("two_finger_pan")
 if why:
-    out("two_finger_move_wheel_events=not_tested (%s)" % why)
+    out("two_finger_pan_scrolls=not_tested (%s)" % why)
 else:
     wheel = [e for e in rows if e.get("ev") == "scroll"]
-    out("two_finger_move_wheel_events=%d sum_dx=%+.0f sum_dy=%+.0f (pinch gesture with two moving fingers; not a scroll gesture)" % (
-        len(wheel), sum(num(e.get("dx")) for e in wheel), sum(num(e.get("dy")) for e in wheel)))
-out("scroll=not_tested (XCUITest has no public two-finger pan gesture)")
+    line = "two_finger_pan_scrolls=%d wheel_events=%d sum_dx=%+.0f sum_dy=%+.0f (two fingers moved down together)" % (
+        1 if wheel else 0, len(wheel), sum(num(e.get("dx")) for e in wheel), sum(num(e.get("dy")) for e in wheel))
+    if not wheel:
+        line += " " + where(s)
+    out(line.rstrip())
+for name in ("session_frame", "public_two_finger_tap_start", "public_two_finger_tap"):
+    extra = steps.get(name)
+    if extra is not None:
+        out("%s=%s" % (name, str(extra.get("note", "")).replace("\n", " ")))
 
 panel = steps.get("open_key_panel")
 if mode == "uitest" and panel is not None:
