@@ -5,38 +5,52 @@ TailRemote v2.1.0 主機的手機用戶端。核心用 Rust 寫，Android（Kotl
 
 ## 展示
 
-下面每一張圖都寫明它是什麼。**示意圖不是 App 的實際畫面；這個專案還沒有對真的主機連過線，所以沒有任何連線中的截圖或錄影。**
+![TailDesk：Android 連線頁、iOS 特殊鍵列、Android 遠端畫面的模擬器截圖](docs/showcase/hero.png)
 
-### 實際畫面（雲端模擬器上的真截圖）
+**下面每一張手機畫面都是模擬器上的真截圖**，在 GitHub Actions 的機器上由模擬器自己的截圖指令存下來，內容沒有修過；
+圖上的外框、底色和說明文字是用 `tools/showcase/make_gallery.py` 排上去的。
+**這個專案還沒有對真的主機連過線，也沒有在實體手機上跑過。** 所以遠端畫面那幾張用的是 App 內建的示範模式：
+畫面上的測試圖樣是 App 自己在本機畫的，不經過網路、不送出任何輸入，圖樣上也寫著「示範畫面：沒有連到主機」。
+連線中、重新連線中、連線不穩這幾個狀態，也是示範模式直接切出來給人看版面的，不是真的連線過程。
 
-| iOS | Android |
-|---|---|
-| <img src="docs/showcase/ios-first-screen.png" alt="iOS 模擬器上 App 的第一個畫面" width="300"> | <img src="docs/showcase/android-first-screen.png" alt="Android 模擬器上 App 的第一個畫面" width="300"> |
+### Android
 
-這兩張是**真的截圖**：App 在 GitHub Actions 的 iPhone 模擬器（Xcode 16.4）和 Android 14（API 34，x86_64）模擬器上啟動後的第一個畫面，
-由模擬器自己的截圖指令存下來，沒有修過圖。**沒有連任何主機、沒有操作過畫面**，所以只看得到還沒連線的樣子；iOS 那張下半部的黑色區域是影像區，還沒有影像。
-實際的版面以這兩張為準，下面的示意動畫只是在講流程。
+![Android 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/android-screens.png)
 
-### 介面流程（示意圖）
+Android 14（API 34，x86_64）模擬器，提交 `d9503ee` 的 debug APK。
 
-![介面流程的示意動畫，每一格上方都標著「示意圖，不是實際 App 畫面」](docs/showcase/ui-mockup.gif)
+### iOS
 
-這是用 `tools/showcase/make_showcase.py` 畫出來的**示意動畫**，不是錄影，也不是截圖：手機外框、遠端桌面的內容、螢幕鍵盤都是畫的。
-流程和文字照 App 的程式寫（輸入主機網址和 Token、連線、單指移動游標、鍵盤輸入、斷線後自動重連）。
-動畫裡看得到 Ctrl+Alt+Del；實際的 App 只有主機是 Windows 時才顯示它。重連時畫面停住那一段是推測，沒有實測過。
+![iOS 的八個畫面：連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定](docs/showcase/ios-screens.png)
 
-### 測試輸出（真的指令輸出）
+iPhone 模擬器（Xcode 16.4），提交 `d9503ee` 的不簽章建置。
 
-![cargo test --workspace 的輸出重播](docs/showcase/terminal-replay.gif)
+### 橫放
 
-![cargo test --workspace 的輸出摘要](docs/showcase/terminal-tests.png)
+![Android 橫放時的遠端畫面（示範模式）](docs/showcase/landscape.png)
 
-文字是 `cargo test --workspace` 在 Linux x86_64 上的真實輸出，原文在 [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt)；
-圖是把這些文字排成終端機的樣子，不是螢幕截圖。動畫的節奏是後製的。`$` 開頭的指令行和 `#` 開頭的那一行（91 個測試的加總）是另外加的，不是 cargo 印的。
+這一張是前一輪（提交 `bdfcf0e`）截的，那之後 Android 的程式沒有再改。模擬器的轉向指令不是每次都生效，所以橫放只有這一張；iOS 的橫放沒有截過。
 
-![desktop-smoke 不帶參數時的輸出](docs/showcase/terminal-smoke-usage.png)
+### 輪播
 
-`desktop-smoke` 不帶參數時印出用法、結束碼 1。這只表示工具建得起來，**不是**對主機連線的結果。
+![同一批截圖的輪播](docs/showcase/tour.gif)
+
+這是把上面的**靜止截圖**一張一張接起來的輪播，**不是錄影**，轉場和手勢的動畫在這裡看不到。
+
+### 流暢度（模擬器上粗量）
+
+| 項目 | Android 模擬器 | iOS 模擬器 |
+|---|---|---|
+| 冷啟動到第一個畫面，三次 | 4014、2828、2358 ms（`am start -W` 的 TotalTime） | 300、341、301 ms（行程啟動到第一幀） |
+| 示範模式下的幀時間 | 91 幀，中位數 109 ms，第 90 百分位 150 ms（`dumpsys gfxinfo`，中間用指令滑動畫面） | 每次 250 幀，平均 16.67 ms，超過 25 ms 的 0 幀（顯示更新回呼的間隔） |
+
+這些數字**只能粗看**：Android 那台模擬器沒有 GPU、用軟體繪圖，量到的慢分不出是 App 還是模擬器；iOS 模擬器跑在雲端的 Mac 上，不代表手機。
+量的是示範模式（本機畫的圖樣），**不是真的影像解碼路徑**。實體手機和真主機上的延遲、掉幀都沒有量過。
+數字出自提交 `d9503ee` 那一輪（GitHub Actions 執行編號 49823705681）。
+
+### 測試輸出
+
+`cargo test --workspace` 在 Linux x86_64 上的輸出原文在 [docs/showcase/terminal-tests.txt](docs/showcase/terminal-tests.txt)（91 個測試通過，介面重做之前存的，Rust 的部分之後沒有改）。
 
 ## 內容
 
@@ -93,8 +107,8 @@ tr-ffi → tr-rtc → str0m 0.26.0 → str0m-rust-crypto 0.7.0 → dimpl 0.9.0�
 |---|---|---|---|
 | Rust 核心 | Linux | 建置、測試、`host-typecheck`、用 `rust-version` 宣告的最低版本檢查 | 每次推送 |
 | Android | Linux | 用 NDK 建 `libtr_ffi.so`（arm64-v8a、x86_64），Gradle 跑單元測試、組 debug APK | 每次推送 |
-| Android 模擬器截圖 | Linux | 把 APK 裝進模擬器、啟動、截第一個畫面 | 手動觸發，或提交訊息含 `[ci shot]` |
-| iOS | macOS | XcodeGen 產生專案、跑單元測試、建 Rust 靜態函式庫、建模擬器用的 App（不簽章）、啟動、截第一個畫面 | 手動觸發，或提交訊息含 `[ci ios]` |
+| Android 模擬器截圖 | Linux | 把 APK 裝進模擬器，用示範參數截每個畫面，粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci shot]` |
+| iOS | macOS | XcodeGen 產生專案、跑單元測試、建 Rust 靜態函式庫、建模擬器用的 App（不簽章）、用示範參數截每個畫面、粗量啟動時間和幀時間 | 手動觸發，或提交訊息含 `[ci ios]` |
 
 只改文件（`*.md`、`docs/`、`tools/showcase/`、`LICENSE`）的推送不會觸發；提交訊息含 `[skip ci]` 也不會。
 macOS 的機器計費倍率比 Linux 高，所以 iOS 那一項不是每次都跑。
@@ -117,10 +131,17 @@ Android 那一項不把 Gradle wrapper 放進版本庫：它用機器上的 Grad
   App 在 iPhone 模擬器上啟動，15 秒後行程還在。
 - Android 模擬器（Android 14，API 34，x86_64）：debug APK 裝得上去，`MainActivity` 冷啟動成功並停在前景，12 秒後行程還在，logcat 裡沒有 FATAL。
 
+介面重做之後再檢查過（GitHub Actions，2026-12-16，提交 `d9503ee`，執行編號 49823705681，四項工作都通過）：
+
+- Android：`testDebugUnitTest` 的 79 個測試通過，`assembleDebug` 組出 debug APK。
+- iOS：`TailDeskTests` 的 33 個測試通過，`TailDesk` 對模擬器建置並連結成功（不簽章）。
+- 兩邊的模擬器：用示範參數把連線頁、連線失敗的訊息、連線中、重新連線中、連線不穩、遠端畫面、特殊鍵列、設定八個畫面各開一次，每次行程都還在，Android 的 logcat 裡沒有 FATAL。
+  這只確認畫面出得來，**沒有人在畫面上實際操作過手勢和按鍵**（Android 量幀時間時用指令滑過幾下）。
+
 沒檢查過：
 
 - **沒有對真的主機連過線。** `desktop-smoke` 和兩個 App 都沒有對 TailRemote 主機跑過，所以訊號交換、WebRTC 連線、影像解碼、輸入送達，全部沒有實測。
-- 沒有在實體裝置上跑過。模擬器上只確認了 App 開得起來、第一個畫面出得來，沒有操作過畫面。
+- 沒有在實體裝置上跑過。模擬器上只確認了 App 開得起來、各個畫面出得來；轉場、手勢回饋、觸覺回饋順不順，沒有人實際用過。
 - iOS：沒有對實機的編譯目標（`aarch64-apple-ios`）建置過，沒有簽章過。連結設定裡的 `-lresolv` 可能是多的（見 `ios/README.md`）。
 - Android：`libtr_ffi.so` 是否符合 16 KB 分頁的對齊要求沒有檢查過；release 版和簽章沒有做過。
 - 連線中斷的偵測和重連：只測了判斷用的純函式，沒有對真的網路中斷測過。

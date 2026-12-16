@@ -203,7 +203,7 @@ def make_grid(raw: Path, out: Path, platform: str, title: str, source: str) -> N
         fw, fh = paste_device(canvas, shot, x, y, cell_h)
         cx = x + fw / 2
         text(d, (cx, y + fh + 20), label, 30, TEXT, bold=True, anchor="ma")
-        note = "示範模式，沒有連到主機" if state in DEMO_STATES else "一般啟動"
+        note = "示範模式，沒有連到主機" if state in DEMO_STATES else "App 自己的頁面，沒有示範內容"
         text(d, (cx, y + fh + 64), note, 21, TEXT_3, anchor="ma")
     text(d, (margin, height - 64), "真截圖，只加了外框和說明文字。" + DEMO_NOTE + "。", 22, TEXT_3)
     finish(canvas, out / f"{platform}-screens.png")
