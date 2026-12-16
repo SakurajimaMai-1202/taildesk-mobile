@@ -148,6 +148,21 @@ class SessionController(
         } != null
     }
 
+    /**
+     * 只送一個鍵的按下或放開，給黏著的修飾鍵用：按下之後要等下一個鍵送完才放開。
+     * code 是 W3C KeyboardEvent.code，例如 "ControlLeft"。沒有可用的工作階段時回 false
+     */
+    fun sendKey(code: String, down: Boolean): Boolean {
+        if (closed) return false
+        return liveHandle?.use { NativeBridge.sendKey(it, down, false, code) } != null
+    }
+
+    /** 設定之後送出的按鍵和滑鼠事件要帶的修飾鍵（NativeBridge.MOD_* 的組合） */
+    fun setModifiers(mods: Int): Boolean {
+        if (closed) return false
+        return liveHandle?.use { NativeBridge.setModifiers(it, mods) } != null
+    }
+
     /** 要主機送 Ctrl+Alt+Del。只有 Windows 主機支援，呼叫端自己看平台 */
     fun sendSas(): Boolean {
         if (closed) return false

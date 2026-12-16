@@ -3,11 +3,16 @@
     <string name="app_name" translatable="false">TailDesk</string>
 
     <!-- 連線畫面 -->
-    <string name="host_label">主機網址</string>
+    <string name="connect_subtitle">連到 TailRemote 主機</string>
+    <string name="host_label">主機位址</string>
     <string name="host_hint">https://… 或 http://區網位址:埠號</string>
-    <string name="token_label">Token（只有 http 的 Direct 模式需要）</string>
+    <string name="token_label">權杖</string>
     <string name="token_hint">沒有就留空</string>
+    <string name="token_helper">Direct 模式才需要，只留在這個畫面，不會存到手機</string>
     <string name="connect">連線</string>
+    <string name="settings">設定</string>
+    <string name="demo_mode">示範模式</string>
+    <string name="footer">版本 %1$s · AGPL-3.0-only</string>
 
     <!-- 連線中的畫面 -->
     <string name="disconnect">中斷</string>
@@ -17,11 +22,12 @@
     <string name="send">送出</string>
     <string name="key_enter">Enter</string>
     <string name="key_backspace">退格</string>
+    <string name="key_sticky_on">%1$s，按住中</string>
     <string name="remote_screen_description">遠端畫面。單指移動游標，輕點是左鍵，雙指輕點是右鍵，雙指移動是捲動。</string>
 
     <!-- 網址檢查 -->
-    <string name="problem_empty">請輸入主機網址</string>
-    <string name="problem_malformed">網址格式不對</string>
+    <string name="problem_empty">請輸入主機位址</string>
+    <string name="problem_malformed">位址格式不對</string>
     <string name="problem_scheme">只支援 http 和 https</string>
     <string name="problem_cleartext">http 只能連到區網或 Tailscale 的 IPv4 位址，主機名稱請用 https</string>
 
@@ -32,11 +38,20 @@
     <string name="status_reconnecting">連線中斷，%1$s 秒後重新連線（第 %2$d 次）</string>
     <string name="status_disconnected">已中斷連線</string>
 
+    <!-- 上方狀態標示和中間的卡片 -->
+    <string name="chip_connecting">連線中</string>
+    <string name="chip_connected">已連線</string>
+    <string name="chip_unstable">連線不穩</string>
+    <string name="chip_reconnecting">重新連線中</string>
+    <string name="overlay_connecting">連線中</string>
+    <string name="overlay_reconnecting">重新連線中</string>
+    <string name="overlay_retry">第 %1$d 次，%2$s 秒後再試</string>
+
     <!-- 結束的原因 -->
-    <string name="end_need_token">Token 不對或已經失效，請重新輸入</string>
+    <string name="end_need_token">權杖不對或已經失效，請重新輸入</string>
     <string name="end_too_many_attempts">嘗試次數太多，請過一分鐘再試</string>
     <string name="end_host_refused">主機拒絕了請求（HTTP %1$d）</string>
-    <string name="end_unreachable">連不到主機，請確認網址和網路。https 的主機要先開啟 Tailscale</string>
+    <string name="end_unreachable">連不到主機，請確認位址和網路。https 的主機要先開啟 Tailscale</string>
     <string name="end_bad_response">主機的回應讀不懂</string>
     <string name="end_host_not_ready">主機還沒有開啟螢幕錄製或輔助使用的權限</string>
     <string name="end_no_display">主機沒有可以用的螢幕</string>
@@ -54,4 +69,28 @@
     <string name="notice_sas_failed">主機沒有送出 Ctrl+Alt+Del</string>
     <string name="notice_not_sent">現在沒有連線，沒有送出</string>
     <string name="notice_unverified_host">主機版本 %1$s 沒有核對過，可能有不相容的地方</string>
+
+    <!-- 設定 -->
+    <string name="back">返回</string>
+    <string name="settings_pointer_speed">指標速度</string>
+    <string name="speed_slow">慢</string>
+    <string name="speed_normal">標準</string>
+    <string name="speed_fast">快</string>
+    <string name="settings_scroll_direction">捲動方向</string>
+    <string name="scroll_natural">自然</string>
+    <string name="scroll_reverse">反向</string>
+    <string name="settings_haptics">觸覺回饋</string>
+    <string name="settings_keep_screen_on">連線時螢幕保持開啟</string>
+    <string name="option_on">開</string>
+    <string name="option_off">關</string>
+    <string name="settings_about">關於</string>
+    <string name="about_version">版本</string>
+    <string name="about_licence">授權</string>
+    <string name="licence_name" translatable="false">AGPL-3.0-only</string>
+
+    <!-- 示範模式：不連網路，畫面是本機畫的 -->
+    <string name="demo_exit">離開示範</string>
+    <string name="demo_pattern_text">示範畫面：沒有連到主機</string>
+    <string name="demo_sample_caption">示範模式：範例訊息</string>
+    <string name="demo_host">示範主機（沒有連線）</string>
 </resources>

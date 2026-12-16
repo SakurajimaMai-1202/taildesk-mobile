@@ -1,62 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
 package com.taildesk.mobile
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import java.util.EnumMap
 import java.util.Locale
 
 /**
- * 唯一的畫面：輸入主機網址和 token → 連線 → 遠端畫面、文字輸入、中斷。
- * 用系統內建的 View，沒有用 Compose 或 androidx。這個檔案沒有編譯過，也沒有在裝置上跑過。
+ * 唯一的 Activity，裡面疊三個頁面：連線、工作階段、設定，一次只顯示一個。
+ * 用系統內建的 View，沒有用 Compose 或 androidx。
  *
- * 連線的流程和重連都在 [SessionController] 裡；這裡只把它回報的狀態換成畫面上的字。
- * token 只留在輸入框裡，不寫到磁碟，App 被系統收掉之後要重新輸入。
+ * 連線的流程和重連都在 [SessionController] 裡；這裡只把它回報的狀態換成畫面。
+ * 權杖只留在輸入框裡，不寫到磁碟，App 被系統收掉之後要重新輸入。
+ * 設定（指標速度、捲動方向、觸覺回饋、螢幕保持開啟）存在 [AppSettings]，裡面沒有機密。
+ *
+ * 示範模式不連網路、不建立工作階段：畫面是 [RemoteSessionView] 自己畫的測試圖，
+ * 按鍵和文字都不會送到任何地方，上方一直有「示範模式」的標示。
+ * 進入的方式是連線頁的按鈕，或啟動時帶 extra（[DemoState.EXTRA]），例如
+ * `adb shell am start -n com.taildesk.mobile/.MainActivity --es demo keys`。
  */
 class MainActivity : Activity() {
-    private lateinit var connectPanel: View
-    private lateinit var sessionPanel: View
+    private lateinit var root: View
+    private lateinit var connectPage: View
+    private lateinit var sessionPage: View
+    private lateinit var settingsPage: View
+
     private lateinit var hostInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var connectMessage: TextView
-    private lateinit var sessionStatus: TextView
-    private lateinit var sessionView: RemoteSessionView
+    private lateinit var demoCaption: View
+
+    private lateinit var topBar: View
+    private lateinit var statusDot: View
+    private lateinit var statusText: TextView
+    private lateinit var demoChip: View
+    private lateinit var keyboardButton: Button
     private lateinit var sasButton: View
-    private lateinit var textRow: View
+    private lateinit var disconnectButton: Button
+    private lateinit var sessionView: RemoteSessionView
+    private lateinit var overlay: View
+    private lateinit var overlayTitle: TextView
+    private lateinit var overlayDetail: TextView
+    private lateinit var overlayDisconnect: Button
+    private lateinit var keyPanel: View
+    private lateinit var keyRow: LinearLayout
     private lateinit var textInput: EditText
 
-    private var controller: SessionController? = null
+    private lateinit var settings: AppSettings
 
-    /** 「主機版本沒有核對過」一次連線只提醒一次 */
+    /** 黏住的修飾鍵（Ctrl、Alt、Shift、Meta）；規則在 [StickyModifiers]。 */
+    private val sticky = StickyModifiers()
+    private val modifierCaps =
+        EnumMap<StickyModifiers.Modifier, TextView>(StickyModifiers.Modifier::class.java)
+
+    private val decelerate = DecelerateInterpolator()
+    private var dotPulse: ObjectAnimator? = null
+    private var pulseWanted = false
+
+    private var controller: SessionController? = null
     private var warnedHostVersion = false
+
+    /** 現在是不是示範的工作階段頁。是的話 [controller] 一定是 null，什麼都不會送出去。 */
+    private var demoSession = false
+
+    /** 「連線中」卡片上顯示的主機文字。 */
+    private var sessionHost = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        settings = AppSettings(this)
 
-        connectPanel = findViewById(R.id.connect_panel)
-        sessionPanel = findViewById(R.id.session_panel)
+        root = findViewById(R.id.root)
+        connectPage = findViewById(R.id.connect_page)
+        sessionPage = findViewById(R.id.session_page)
+        settingsPage = findViewById(R.id.settings_page)
         hostInput = findViewById(R.id.host_input)
         tokenInput = findViewById(R.id.token_input)
         connectMessage = findViewById(R.id.connect_message)
-        sessionStatus = findViewById(R.id.session_status)
-        sessionView = findViewById(R.id.session_view)
+        demoCaption = findViewById(R.id.demo_caption)
+        topBar = findViewById(R.id.top_bar)
+        statusDot = findViewById(R.id.status_dot)
+        statusText = findViewById(R.id.status_text)
+        demoChip = findViewById(R.id.demo_chip)
+        keyboardButton = findViewById(R.id.keyboard_button)
         sasButton = findViewById(R.id.sas_button)
-        textRow = findViewById(R.id.text_row)
+        disconnectButton = findViewById(R.id.disconnect_button)
+        sessionView = findViewById(R.id.session_view)
+        overlay = findViewById(R.id.overlay)
+        overlayTitle = findViewById(R.id.overlay_title)
+        overlayDetail = findViewById(R.id.overlay_detail)
+        overlayDisconnect = findViewById(R.id.overlay_disconnect)
+        keyPanel = findViewById(R.id.key_panel)
+        keyRow = findViewById(R.id.key_row)
         textInput = findViewById(R.id.text_input)
 
-        applyInsetsAsPadding(findViewById(R.id.root))
+        applyInsetsAsPadding(root)
+        capContentWidth(findViewById(R.id.connect_content))
+        capContentWidth(findViewById(R.id.settings_content))
+        connectMessage.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
 
-        findViewById<Button>(R.id.connect_button).setOnClickListener { connect() }
+        val version = versionName()
+        findViewById<TextView>(R.id.footer).text = getString(R.string.footer, version)
+        findViewById<TextView>(R.id.about_version_value).text = version
+
+        findViewById<View>(R.id.connect_button).setOnClickListener { connect() }
         tokenInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO) {
                 connect()
@@ -65,17 +136,18 @@ class MainActivity : Activity() {
                 false
             }
         }
+        findViewById<View>(R.id.settings_button).setOnClickListener { openSettings() }
+        findViewById<View>(R.id.demo_button).setOnClickListener { applyDemo(DemoState.SESSION) }
+        findViewById<View>(R.id.settings_back).setOnClickListener { closeSettings() }
 
-        findViewById<Button>(R.id.disconnect_button).setOnClickListener {
-            endSession(getString(R.string.status_disconnected))
+        disconnectButton.setOnClickListener { leaveSession() }
+        overlayDisconnect.setOnClickListener { leaveSession() }
+        keyboardButton.setOnClickListener {
+            // 示範模式不自動叫出螢幕鍵盤，要打字再自己點輸入框
+            setKeyPanelOpen(keyPanel.visibility != View.VISIBLE, raiseKeyboard = !demoSession)
         }
-        findViewById<Button>(R.id.keyboard_button).setOnClickListener { toggleTextRow() }
         sasButton.setOnClickListener { reportIfNotSent(controller?.sendSas()) }
-        findViewById<Button>(R.id.send_button).setOnClickListener { sendTypedText() }
-        findViewById<Button>(R.id.enter_button).setOnClickListener { reportIfNotSent(controller?.tapKey("Enter")) }
-        findViewById<Button>(R.id.backspace_button).setOnClickListener {
-            reportIfNotSent(controller?.tapKey("Backspace"))
-        }
+        findViewById<View>(R.id.send_button).setOnClickListener { sendTypedText() }
         textInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEND) {
                 sendTypedText()
@@ -84,23 +156,62 @@ class MainActivity : Activity() {
                 false
             }
         }
+
+        buildKeyRow()
+        bindSettingsControls()
+        applySettings()
+        handleDemoIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDemoIntent(intent)
     }
 
     override fun onStart() {
         super.onStart()
-        // 回到前景：要一張關鍵幀，畫面才不用等到主機下一次自己送
         controller?.onForeground()
+        if (pulseWanted) setPulse(true)
+    }
+
+    override fun onStop() {
+        // 到背景之前把還按著的東西放開，主機上才不會留著按住的 Ctrl 或滑鼠左鍵
+        if (!demoSession) releaseModifiers()
+        sessionView.releaseHeldInput()
+        dotPulse?.cancel()
+        dotPulse = null
+        super.onStop()
     }
 
     override fun onDestroy() {
+        // 修飾鍵要在 stop() 之前放開：stop() 之後就送不出去了
+        if (!demoSession) releaseModifiers()
+        sessionView.releaseHeldInput()
+        dotPulse?.cancel()
+        dotPulse = null
         controller?.stop()
         controller = null
         super.onDestroy()
     }
 
+    /** 返回鍵：設定頁 → 關掉；鍵盤面板開著 → 收起來；示範 → 離開示範；其他照系統原本的行為。 */
+    @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
+    override fun onBackPressed() {
+        when {
+            settingsPage.visibility == View.VISIBLE -> closeSettings()
+            sessionPage.visibility == View.VISIBLE && keyPanel.visibility == View.VISIBLE ->
+                setKeyPanelOpen(false, raiseKeyboard = false)
+            demoSession -> exitDemo()
+            else -> super.onBackPressed()
+        }
+    }
+
+    // ---- 版面 ----
+
     /**
-     * targetSdk 35 之後視窗一律畫到系統列底下，這裡把狀態列、導覽列、瀏海和螢幕鍵盤佔掉的地方
-     * 當成 padding 留出來，螢幕鍵盤出現時文字輸入列才不會被蓋住。
+     * 內容畫到系統列底下的時候（Android 15 起強制）把內縮補回來，也包含瀏海和螢幕鍵盤。
+     * 只設一次在最外層；回傳原本的 insets，讓子 View 照常收到。
      */
     private fun applyInsetsAsPadding(root: View) {
         root.setOnApplyWindowInsetsListener { view, insets ->
@@ -122,33 +233,92 @@ class MainActivity : Activity() {
         }
     }
 
+    /** 平板和橫放的時候，連線頁和設定頁的內容不要拉到整個寬度。 */
+    private fun capContentWidth(content: View) {
+        val cap = dp(CONTENT_MAX_WIDTH_DP)
+        root.addOnLayoutChangeListener { _, left, _, right, _, _, _, _, _ ->
+            val available = right - left - root.paddingLeft - root.paddingRight
+            val wanted = if (available > cap) cap else ViewGroup.LayoutParams.MATCH_PARENT
+            val params = content.layoutParams
+            if (params.width != wanted) {
+                params.width = wanted
+                content.post { content.layoutParams = params }
+            }
+        }
+    }
+
+    /**
+     * 換頁。連線頁和設定頁用 220 ms 的淡入加一點放大；工作階段頁裡面有 SurfaceView，
+     * 整頁不做透明度或縮放的動畫，只讓上方那一列淡入。
+     */
+    private fun showPage(target: View) {
+        for (page in arrayOf(connectPage, sessionPage, settingsPage)) {
+            if (page === target) continue
+            page.animate().cancel()
+            page.visibility = View.GONE
+        }
+        target.animate().cancel()
+        val wasVisible = target.visibility == View.VISIBLE
+        target.visibility = View.VISIBLE
+        if (target === sessionPage) {
+            if (!wasVisible) {
+                topBar.alpha = 0f
+                topBar.animate().alpha(1f).setDuration(SCREEN_MS).setInterpolator(decelerate)
+            }
+            return
+        }
+        if (wasVisible) {
+            target.alpha = 1f
+            target.scaleX = 1f
+            target.scaleY = 1f
+            return
+        }
+        target.alpha = 0f
+        target.scaleX = SCREEN_START_SCALE
+        target.scaleY = SCREEN_START_SCALE
+        target.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(SCREEN_MS)
+            .setInterpolator(decelerate)
+            .withLayer()
+    }
+
+    private fun showConnectMessage(message: String?) {
+        connectMessage.text = message ?: ""
+        connectMessage.visibility = if (message.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    // ---- 連線和工作階段 ----
+
     private fun connect() {
         if (controller != null) return
+        resetDemo()
         val endpoint = when (val parsed = HostEndpoint.parse(hostInput.text.toString())) {
             is HostEndpoint.Parsed.Ok -> parsed.endpoint
             is HostEndpoint.Parsed.Rejected -> {
-                connectMessage.text = getString(
-                    when (parsed.problem) {
-                        HostEndpoint.Problem.EMPTY -> R.string.problem_empty
-                        HostEndpoint.Problem.MALFORMED -> R.string.problem_malformed
-                        HostEndpoint.Problem.UNSUPPORTED_SCHEME -> R.string.problem_scheme
-                        HostEndpoint.Problem.CLEARTEXT_NOT_PRIVATE_IPV4 -> R.string.problem_cleartext
-                    }
+                showConnectMessage(
+                    getString(
+                        when (parsed.problem) {
+                            HostEndpoint.Problem.EMPTY -> R.string.problem_empty
+                            HostEndpoint.Problem.MALFORMED -> R.string.problem_malformed
+                            HostEndpoint.Problem.UNSUPPORTED_SCHEME -> R.string.problem_scheme
+                            HostEndpoint.Problem.CLEARTEXT_NOT_PRIVATE_IPV4 -> R.string.problem_cleartext
+                        }
+                    )
                 )
                 return
             }
         }
-
         hideKeyboard(hostInput)
-        connectMessage.text = ""
+        showConnectMessage(null)
         warnedHostVersion = false
-        sasButton.visibility = View.GONE
-        textRow.visibility = View.GONE
-        textInput.setText("")
-        sessionStatus.text = getString(R.string.status_connecting)
-        connectPanel.visibility = View.GONE
-        sessionPanel.visibility = View.VISIBLE
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        sessionHost = hostInput.text.toString().trim()
+        prepareSessionChrome(demo = false)
+        renderConnecting()
+        showPage(sessionPage)
+        if (settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val created = SessionController(
             this,
@@ -165,27 +335,55 @@ class MainActivity : Activity() {
         created.start()
     }
 
-    /** 停掉目前的連線，回到連線畫面，並在那裡顯示 message */
+    /** 進工作階段頁之前把上一次留下的東西清掉。真的連線和示範共用。 */
+    private fun prepareSessionChrome(demo: Boolean) {
+        sticky.forget()
+        refreshModifierCaps()
+        sasButton.visibility = View.GONE
+        demoChip.visibility = if (demo) View.VISIBLE else View.GONE
+        val leaveLabel = if (demo) R.string.demo_exit else R.string.disconnect
+        disconnectButton.setText(leaveLabel)
+        overlayDisconnect.setText(leaveLabel)
+        textInput.setText("")
+        setKeyPanelOpen(false, raiseKeyboard = false)
+        overlay.animate().cancel()
+        overlay.visibility = View.GONE
+        applySettings()
+    }
+
+    /** 上方的「中斷」或「離開示範」。 */
+    private fun leaveSession() {
+        if (demoSession) {
+            exitDemo()
+        } else {
+            endSession(getString(R.string.status_disconnected))
+        }
+    }
+
     private fun endSession(message: String) {
+        // 先放開修飾鍵再 stop()：stop() 之後就送不出去了
+        releaseModifiers()
+        sessionView.releaseHeldInput()
         controller?.stop()
         controller = null
-        hideKeyboard(textInput)
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        sessionPanel.visibility = View.GONE
-        connectPanel.visibility = View.VISIBLE
-        connectMessage.text = message
+        setPulse(false)
+        setKeyPanelOpen(false, raiseKeyboard = false)
+        showConnectMessage(message)
+        showPage(connectPage)
     }
 
     private fun showStatus(status: SessionLogic.Status) {
         when (status) {
-            SessionLogic.Status.Connecting -> sessionStatus.text = getString(R.string.status_connecting)
-            SessionLogic.Status.Connected -> sessionStatus.text = getString(R.string.status_connected)
-            SessionLogic.Status.Unstable -> sessionStatus.text = getString(R.string.status_unstable)
-            is SessionLogic.Status.Reconnecting -> sessionStatus.text = getString(
-                R.string.status_reconnecting,
-                String.format(Locale.ROOT, "%.1f", status.delayMs / 1000.0),
-                status.attempt
-            )
+            SessionLogic.Status.Connecting -> renderConnecting()
+            SessionLogic.Status.Connected -> renderConnected()
+            SessionLogic.Status.Unstable -> renderUnstable()
+            is SessionLogic.Status.Reconnecting -> {
+                // 舊的連線已經不在了：能送就送放開，送不出去也把畫面上的狀態清掉
+                releaseModifiers()
+                sessionView.releaseHeldInput()
+                renderReconnecting(status.attempt, status.delayMs)
+            }
             is SessionLogic.Status.Ended -> {
                 endSession(describe(status.reason))
                 if (status.reason == SessionLogic.EndReason.NeedToken) tokenInput.requestFocus()
@@ -193,6 +391,80 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun renderConnecting() {
+        renderChip(R.string.chip_connecting, R.color.warning, pulse = true)
+        overlayTitle.setText(R.string.overlay_connecting)
+        overlayDetail.text = sessionHost
+        overlayDisconnect.visibility = View.GONE
+        setOverlayVisible(true)
+    }
+
+    private fun renderConnected() {
+        renderChip(R.string.chip_connected, R.color.success, pulse = false)
+        setOverlayVisible(false)
+    }
+
+    private fun renderUnstable() {
+        renderChip(R.string.chip_unstable, R.color.warning, pulse = false)
+        setOverlayVisible(false)
+    }
+
+    private fun renderReconnecting(attempt: Int, delayMs: Long) {
+        renderChip(R.string.chip_reconnecting, R.color.warning, pulse = false)
+        overlayTitle.setText(R.string.overlay_reconnecting)
+        overlayDetail.text = getString(
+            R.string.overlay_retry,
+            attempt,
+            String.format(Locale.ROOT, "%.1f", delayMs / 1000.0)
+        )
+        overlayDisconnect.visibility = View.VISIBLE
+        setOverlayVisible(true)
+    }
+
+    private fun renderChip(textRes: Int, colorRes: Int, pulse: Boolean) {
+        statusText.setText(textRes)
+        statusDot.backgroundTintList = ColorStateList.valueOf(getColor(colorRes))
+        setPulse(pulse)
+    }
+
+    /** 狀態點的呼吸動畫：只動透明度，不會觸發排版。 */
+    private fun setPulse(on: Boolean) {
+        pulseWanted = on
+        if (on) {
+            if (dotPulse == null) {
+                val animator = ObjectAnimator.ofFloat(statusDot, View.ALPHA, 1f, PULSE_MIN_ALPHA)
+                animator.duration = PULSE_MS
+                animator.repeatMode = ValueAnimator.REVERSE
+                animator.repeatCount = ValueAnimator.INFINITE
+                dotPulse = animator
+                animator.start()
+            }
+        } else {
+            dotPulse?.cancel()
+            dotPulse = null
+            statusDot.alpha = 1f
+        }
+    }
+
+    /** 中間的卡片 160 ms 淡入淡出。 */
+    private fun setOverlayVisible(show: Boolean) {
+        overlay.animate().cancel()
+        if (show) {
+            if (overlay.visibility != View.VISIBLE) {
+                overlay.alpha = 0f
+                overlay.visibility = View.VISIBLE
+            }
+            overlay.animate().alpha(1f).setDuration(OVERLAY_MS).setInterpolator(decelerate)
+        } else if (overlay.visibility == View.VISIBLE) {
+            overlay.animate()
+                .alpha(0f)
+                .setDuration(OVERLAY_MS)
+                .setInterpolator(decelerate)
+                .withEndAction { overlay.visibility = View.GONE }
+        }
+    }
+
+    /** 結束原因換成給使用者看的字。 */
     private fun describe(reason: SessionLogic.EndReason): String = when (reason) {
         SessionLogic.EndReason.NeedToken -> getString(R.string.end_need_token)
         is SessionLogic.EndReason.HostRefused ->
@@ -224,7 +496,7 @@ class MainActivity : Activity() {
     }
 
     private fun showHostInfo(platform: String, hostVersion: String) {
-        // Ctrl+Alt+Del 只有 Windows 主機會處理
+        // Ctrl+Alt+Del 只有 Windows 主機有意義
         sasButton.visibility = if (platform.equals("windows", ignoreCase = true)) View.VISIBLE else View.GONE
         if (!warnedHostVersion && !SessionLogic.isVerifiedHostVersion(hostVersion)) {
             warnedHostVersion = true
@@ -232,27 +504,129 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toggleTextRow() {
-        if (textRow.visibility == View.VISIBLE) {
-            hideKeyboard(textInput)
-            textRow.visibility = View.GONE
-        } else {
-            textRow.visibility = View.VISIBLE
-            textInput.requestFocus()
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(textInput, InputMethodManager.SHOW_IMPLICIT)
+    // ---- 鍵盤面板 ----
+
+    /** 特殊鍵那一排只建一次；之後只改修飾鍵的 activated 狀態。 */
+    private fun buildKeyRow() {
+        val height = dp(KEYCAP_HEIGHT_DP)
+        val gap = dp(KEYCAP_GAP_DP)
+        val sidePadding = dp(KEYCAP_PADDING_DP)
+        val typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        for (key in SpecialKeys.ROW) {
+            val cap = TextView(this)
+            cap.text = key.label
+            cap.contentDescription = key.label
+            cap.setTextSize(TypedValue.COMPLEX_UNIT_SP, KEYCAP_TEXT_SP)
+            cap.typeface = typeface
+            cap.setTextColor(getColorStateList(R.color.keycap_text))
+            cap.setBackgroundResource(R.drawable.bg_keycap)
+            cap.gravity = Gravity.CENTER
+            cap.maxLines = 1
+            cap.minWidth = dp(KEYCAP_MIN_WIDTH_DP)
+            cap.setPadding(sidePadding, 0, sidePadding, 0)
+            cap.setOnClickListener { view -> onKeyCap(key, view) }
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, height)
+            params.marginEnd = gap
+            keyRow.addView(cap, params)
+            val modifier = key.modifier
+            if (modifier != null) modifierCaps[modifier] = cap
         }
     }
 
-    /** 把輸入框裡已經確定的文字送到主機。送出去了才清空，沒送成就留著 */
+    private fun onKeyCap(key: SpecialKeys.Key, view: View) {
+        if (sessionView.hapticsEnabled) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        val modifier = key.modifier
+        if (modifier != null) {
+            val turningOn = !sticky.isHeld(modifier)
+            val ops = sticky.toggle(modifier)
+            if (!demoSession) {
+                val sent = applyOps(ops)
+                if (turningOn && !sent) {
+                    // 沒送出去就不要顯示成按住
+                    sticky.forget()
+                    reportIfNotSent(false)
+                }
+            }
+            refreshModifierCaps()
+            return
+        }
+        if (!demoSession) reportIfNotSent(controller?.tapKey(key.code))
+        // 一般鍵按完，黏住的修飾鍵就放開
+        releaseModifiers()
+    }
+
+    /** 把 [StickyModifiers] 算出來的動作送到主機。只有全部送出去才回傳 true。 */
+    private fun applyOps(ops: List<StickyModifiers.Op>): Boolean {
+        val session = controller ?: return false
+        var allSent = true
+        for (op in ops) {
+            val sent = when (op) {
+                is StickyModifiers.Op.Mask -> session.setModifiers(op.mods)
+                is StickyModifiers.Op.Key -> session.sendKey(op.code, op.down)
+            }
+            if (!sent) allSent = false
+        }
+        return allSent
+    }
+
+    /** 放開所有黏住的修飾鍵。送不出去也把本機的狀態清掉，畫面不會卡在按住。 */
+    private fun releaseModifiers() {
+        if (!sticky.anyHeld) return
+        val ops = sticky.releaseAll()
+        if (!demoSession) applyOps(ops)
+        refreshModifierCaps()
+    }
+
+    private fun refreshModifierCaps() {
+        for ((modifier, cap) in modifierCaps) {
+            val held = sticky.isHeld(modifier)
+            cap.isActivated = held
+            val label = cap.text
+            cap.contentDescription = if (held) getString(R.string.key_sticky_on, label) else label
+        }
+    }
+
+    private fun setKeyPanelOpen(open: Boolean, raiseKeyboard: Boolean) {
+        keyboardButton.setTextColor(getColor(if (open) R.color.accent else R.color.text_primary))
+        keyPanel.animate().cancel()
+        if (open) {
+            if (keyPanel.visibility != View.VISIBLE) {
+                keyPanel.alpha = 0f
+                keyPanel.visibility = View.VISIBLE
+                keyPanel.animate().alpha(1f).setDuration(OVERLAY_MS).setInterpolator(decelerate)
+            } else {
+                keyPanel.alpha = 1f
+            }
+            if (raiseKeyboard) {
+                textInput.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(textInput, InputMethodManager.SHOW_IMPLICIT)
+            }
+        } else {
+            hideKeyboard(textInput)
+            textInput.clearFocus()
+            keyPanel.visibility = View.GONE
+        }
+    }
+
     private fun sendTypedText() {
         val text = textInput.text.toString()
         if (text.isEmpty()) return
-        if (controller?.sendText(text) == true) {
+        if (demoSession) {
+            textInput.setText("")
+            releaseModifiers()
+            return
+        }
+        val session = controller
+        // 有修飾鍵黏著、又只打一個字母或數字：當成按鍵送，Ctrl+C 這類快速鍵才會成立
+        val code = if (sticky.anyHeld && text.length == 1) SpecialKeys.codeForChar(text[0]) else null
+        val sent = if (code != null) session?.tapKey(code) == true else session?.sendText(text) == true
+        if (sent) {
             textInput.setText("")
         } else {
             reportIfNotSent(false)
         }
+        releaseModifiers()
     }
 
     private fun reportIfNotSent(sent: Boolean?) {
@@ -264,5 +638,180 @@ class MainActivity : Activity() {
     private fun hideKeyboard(view: View) {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(view.windowToken, 0)
+    }
+
+    // ---- 設定 ----
+
+    private fun openSettings() {
+        hideKeyboard(hostInput)
+        showPage(settingsPage)
+    }
+
+    private fun closeSettings() {
+        showPage(connectPage)
+    }
+
+    private fun bindSettingsControls() {
+        bindSegments(
+            listOf(
+                R.id.speed_slow to PointerSpeed.SLOW,
+                R.id.speed_normal to PointerSpeed.NORMAL,
+                R.id.speed_fast to PointerSpeed.FAST
+            ),
+            { settings.pointerSpeed },
+            { settings.pointerSpeed = it }
+        )
+        bindSegments(
+            listOf(R.id.scroll_natural to false, R.id.scroll_reverse to true),
+            { settings.reverseScroll },
+            { settings.reverseScroll = it }
+        )
+        bindSegments(
+            listOf(R.id.haptics_on to true, R.id.haptics_off to false),
+            { settings.haptics },
+            { settings.haptics = it }
+        )
+        bindSegments(
+            listOf(R.id.keep_on to true, R.id.keep_off to false),
+            { settings.keepScreenOn },
+            { settings.keepScreenOn = it }
+        )
+    }
+
+    /** 一組互斥的選項：點了就存、套用，選中的那個設成 activated（底色換成強調色）。 */
+    private fun <T> bindSegments(choices: List<Pair<Int, T>>, current: () -> T, pick: (T) -> Unit) {
+        val views = ArrayList<View>(choices.size)
+        for (choice in choices) views.add(findViewById<View>(choice.first))
+        val refresh = {
+            val now = current()
+            for (i in choices.indices) views[i].isActivated = choices[i].second == now
+        }
+        for (i in choices.indices) {
+            views[i].setOnClickListener {
+                pick(choices[i].second)
+                applySettings()
+                refresh()
+            }
+        }
+        refresh()
+    }
+
+    /** 把設定套到遠端畫面；有真的連線時也照設定開關螢幕保持開啟。 */
+    private fun applySettings() {
+        sessionView.pointerGainMultiplier = settings.pointerSpeed.multiplier
+        sessionView.reverseScroll = settings.reverseScroll
+        sessionView.hapticsEnabled = settings.haptics
+        if (controller != null) {
+            if (settings.keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    private fun versionName(): String = try {
+        @Suppress("DEPRECATION")
+        val info = packageManager.getPackageInfo(packageName, 0)
+        info.versionName ?: ""
+    } catch (e: Exception) {
+        ""
+    }
+
+    // ---- 示範模式 ----
+
+    private fun handleDemoIntent(intent: Intent?) {
+        val state = DemoState.fromId(intent?.getStringExtra(DemoState.EXTRA)) ?: return
+        applyDemo(state)
+    }
+
+    /** 切到示範的某個狀態。真的連線中不理會，免得把工作階段蓋掉。 */
+    private fun applyDemo(state: DemoState) {
+        if (controller != null) return
+        resetDemo()
+        hideKeyboard(root)
+        when (state) {
+            DemoState.CONNECT -> {
+                showConnectMessage(null)
+                showPage(connectPage)
+            }
+            DemoState.ERROR -> {
+                // 範例訊息旁邊一定有「示範模式：範例訊息」，不會被當成真的錯誤
+                showConnectMessage(getString(R.string.end_unreachable))
+                demoCaption.visibility = View.VISIBLE
+                showPage(connectPage)
+            }
+            DemoState.SETTINGS -> {
+                showConnectMessage(null)
+                showPage(settingsPage)
+            }
+            DemoState.CONNECTING,
+            DemoState.RECONNECTING,
+            DemoState.UNSTABLE,
+            DemoState.SESSION,
+            DemoState.KEYS -> enterDemoSession(state)
+        }
+    }
+
+    private fun enterDemoSession(state: DemoState) {
+        demoSession = true
+        sessionHost = getString(R.string.demo_host)
+        prepareSessionChrome(demo = true)
+        sessionView.setDemoMode(true)
+        when (state) {
+            DemoState.CONNECTING -> renderConnecting()
+            DemoState.RECONNECTING -> renderReconnecting(DEMO_RETRY_ATTEMPT, DEMO_RETRY_DELAY_MS)
+            DemoState.UNSTABLE -> renderUnstable()
+            DemoState.KEYS -> {
+                renderConnected()
+                setKeyPanelOpen(true, raiseKeyboard = false)
+                sticky.toggle(StickyModifiers.Modifier.CTRL)
+                refreshModifierCaps()
+            }
+            else -> renderConnected()
+        }
+        showPage(sessionPage)
+    }
+
+    private fun exitDemo() {
+        resetDemo()
+        showConnectMessage(null)
+        showPage(connectPage)
+    }
+
+    /** 把示範留下的東西收掉；不是示範的時候只把範例訊息的說明藏起來。 */
+    private fun resetDemo() {
+        demoCaption.visibility = View.GONE
+        if (!demoSession) return
+        demoSession = false
+        sticky.forget()
+        refreshModifierCaps()
+        setPulse(false)
+        setKeyPanelOpen(false, raiseKeyboard = false)
+        overlay.animate().cancel()
+        overlay.visibility = View.GONE
+        sessionView.releaseHeldInput()
+        sessionView.setDemoMode(false)
+        demoChip.visibility = View.GONE
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private companion object {
+        const val SCREEN_MS = 220L
+        const val OVERLAY_MS = 160L
+        const val SCREEN_START_SCALE = 0.98f
+        const val PULSE_MS = 700L
+        const val PULSE_MIN_ALPHA = 0.3f
+        const val CONTENT_MAX_WIDTH_DP = 520
+        const val KEYCAP_HEIGHT_DP = 40
+        const val KEYCAP_MIN_WIDTH_DP = 44
+        const val KEYCAP_GAP_DP = 6
+        const val KEYCAP_PADDING_DP = 12
+        const val KEYCAP_TEXT_SP = 14f
+
+        // 示範的「重新連線中」卡片上顯示的範例數字
+        const val DEMO_RETRY_ATTEMPT = 2
+        const val DEMO_RETRY_DELAY_MS = 4000L
     }
 }
