@@ -62,6 +62,11 @@ final class RemoteTouchCanvasView: UIView {
     private var touchDownTime: TimeInterval = 0
     private var isDragging = false
     private var movedBeyondTap = false
+    private var twoFingerActive = false
+    private var twoFingerTapPossible = false
+    private var twoFingerScrolling = false
+    private var pendingScroll = CGPoint.zero
+    private var lastTwoFingerPt = CGPoint.zero
     private let hapticTap = UIImpactFeedbackGenerator(style: .light)
 
     // 設定的快取：手指移動時不去讀 UserDefaults
@@ -455,32 +460,45 @@ final class RemoteTouchCanvasView: UIView {
     // MARK: 觸控
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard let sink = activeSink else {
+        guard activeSink != nil else {
             // 沒有工作階段時開始的手勢，放開時不能算成點擊
             movedBeyondTap = true
+            twoFingerActive = false
+            twoFingerTapPossible = false
             return
         }
-        let allTouches = event?.allTouches ?? touches
-        if allTouches.count == 2 && !movedBeyondTap {
-            sink.mouseButton(down: true, button: 2, xNorm: Float(cursorNorm.x), yNorm: Float(cursorNorm.y))
-            sink.mouseButton(down: false, button: 2, xNorm: Float(cursorNorm.x), yNorm: Float(cursorNorm.y))
-            movedBeyondTap = true
-            tapHaptic()
-            playTapRipple(double: true)
-            return
-        }
-        if let first = touches.first, allTouches.count == 1 {
-            lastTouchPt = first.location(in: self)
-            touchDownTime = first.timestamp
+        let down = touchesDown(event, fallback: touches)
+        if down.count == touches.count {
+            // 螢幕上的手指全部是這一刻才放下的：新的一次手勢，上一次留下的狀態不能帶過來
+            // （兩指同時落下時也走這裡，不然前一次點擊留下的 movedBeyondTap 會把雙指輕點吃掉）
             isDragging = false
             movedBeyondTap = false
+            twoFingerActive = false
+            twoFingerTapPossible = false
+            if let first = touches.first {
+                lastTouchPt = first.location(in: self)
+                touchDownTime = first.timestamp
+            }
+        }
+        if down.count == 2 {
+            twoFingerActive = true
+            // 第一指已經在移游標或拖曳的話，這次雙指就不算輕點
+            twoFingerTapPossible = !movedBeyondTap
+            twoFingerScrolling = false
+            pendingScroll = .zero
+            lastTwoFingerPt = centroid(of: down)
+            movedBeyondTap = true
+        } else if down.count > 2 {
+            // 三指以上：不是輕點
+            twoFingerTapPossible = false
+            movedBeyondTap = true
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let sink = activeSink, let primary = touches.first else { return }
-        let allTouches = event?.allTouches ?? touches
-        if allTouches.count == 1 {
+        let down = touchesDown(event, fallback: touches)
+        if down.count == 1 {
             // 拿滿 ProMotion 120Hz / 240Hz coalescedTouches 觸控採樣
             let samples = event?.coalescedTouches(for: primary) ?? [primary]
             for sample in samples {
@@ -498,27 +516,82 @@ final class RemoteTouchCanvasView: UIView {
                 applyDelta(dx: dx, dy: dy)
                 lastTouchPt = pt
             }
-        } else if allTouches.count == 2 {
-            let pt = primary.location(in: self)
-            let fingerDx: CGFloat = pt.x - lastTouchPt.x
-            let fingerDy: CGFloat = pt.y - lastTouchPt.y
+        } else if down.count == 2 {
+            // 用兩指的中點算位移：touches.first 每次可能是不同的手指，拿它算會亂跳
+            let pt = centroid(of: down)
+            let fingerDx: CGFloat = pt.x - lastTwoFingerPt.x
+            let fingerDy: CGFloat = pt.y - lastTwoFingerPt.y
+            lastTwoFingerPt = pt
+            movedBeyondTap = true
             // 「自然」是原本的方向；設定成反向就整個反過來
             let sign: CGFloat = reverseScroll ? 1.0 : -1.0
-            sink.wheel(dx: Float(sign * fingerDx), dy: Float(sign * fingerDy), pixelUnits: true)
-            lastTouchPt = pt
-            movedBeyondTap = true
-            if fingerDx != 0 || fingerDy != 0 {
-                showScrollBadge(fingerDx: fingerDx, fingerDy: fingerDy)
+            if twoFingerScrolling {
+                sink.wheel(dx: Float(sign * fingerDx), dy: Float(sign * fingerDy), pixelUnits: true)
+                if fingerDx != 0 || fingerDy != 0 {
+                    showScrollBadge(fingerDx: fingerDx, fingerDy: fingerDy)
+                }
+            } else {
+                // 還在門檻內：先累積，免得雙指輕點時手指的抖動被送成捲動
+                pendingScroll.x += fingerDx
+                pendingScroll.y += fingerDy
+                if hypot(pendingScroll.x, pendingScroll.y) > 10.0 {
+                    twoFingerScrolling = true
+                    twoFingerTapPossible = false
+                    sink.wheel(dx: Float(sign * pendingScroll.x), dy: Float(sign * pendingScroll.y), pixelUnits: true)
+                    showScrollBadge(fingerDx: pendingScroll.x, fingerDy: pendingScroll.y)
+                }
             }
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        finishGesture(cancelled: false)
+        liftTouches(touches, with: event, cancelled: false)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        finishGesture(cancelled: true)
+        liftTouches(touches, with: event, cancelled: true)
+    }
+
+    /// 還按在螢幕上的手指（放開或取消的不算）
+    private func touchesDown(_ event: UIEvent?, fallback: Set<UITouch>) -> [UITouch] {
+        let all = event?.allTouches ?? fallback
+        return Array(all).filter { $0.phase != .ended && $0.phase != .cancelled }
+    }
+
+    private func centroid(of list: [UITouch]) -> CGPoint {
+        if list.isEmpty { return lastTouchPt }
+        var x: CGFloat = 0.0
+        var y: CGFloat = 0.0
+        for touch in list {
+            let pt = touch.location(in: self)
+            x += pt.x
+            y += pt.y
+        }
+        return CGPoint(x: x / CGFloat(list.count), y: y / CGFloat(list.count))
+    }
+
+    private func liftTouches(_ touches: Set<UITouch>, with event: UIEvent?, cancelled: Bool) {
+        let remaining = touchesDown(event, fallback: []).filter { !touches.contains($0) }
+        if twoFingerActive {
+            if twoFingerTapPossible && !cancelled, let sink = activeSink {
+                // 雙指輕點 = 右鍵點一下。放開時才送，雙指捲動才不會先多按一次右鍵
+                sink.mouseButton(down: true, button: 2, xNorm: Float(cursorNorm.x), yNorm: Float(cursorNorm.y))
+                sink.mouseButton(down: false, button: 2, xNorm: Float(cursorNorm.x), yNorm: Float(cursorNorm.y))
+                tapHaptic()
+                playTapRipple(double: true)
+            }
+            twoFingerActive = false
+            twoFingerTapPossible = false
+            twoFingerScrolling = false
+            movedBeyondTap = true
+        }
+        if let rest = remaining.first {
+            // 還有手指留在螢幕上：從它現在的位置接著算，放開時不算點擊
+            lastTouchPt = rest.location(in: self)
+            movedBeyondTap = true
+            return
+        }
+        finishGesture(cancelled: cancelled)
     }
 
     private func finishGesture(cancelled: Bool) {
