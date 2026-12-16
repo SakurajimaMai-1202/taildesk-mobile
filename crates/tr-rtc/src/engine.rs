@@ -405,13 +405,10 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
         let local_port = self.socket.local_addr().map(|a| a.port()).unwrap_or(0);
         let mut shutting_down = false;
 
-        let mut rtc_deadline = match self.drain_until_timeout() {
-            Ok(t) => t,
-            Err(e) => {
-                self.callbacks.on_error(format!("Initial poll error: {e}"));
-                return;
-            }
-        };
+        if let Err(e) = self.drain_until_timeout() {
+            self.callbacks.on_error(format!("Initial poll error: {e}"));
+            return;
+        }
 
         while self.rtc.is_alive() {
             let now = Instant::now();
@@ -452,9 +449,8 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
                             self.callbacks.on_error(format!("PLI error: {e}"));
                             return;
                         }
-                        if let Ok(t) = self.drain_until_timeout() {
-                            rtc_deadline = t;
-                        }
+                        // 這裡不取截止時間：下面第 2 步的 flush 一定會重新抽乾並算出最新的
+                        let _ = self.drain_until_timeout();
                     }
                     EngineCommand::SendRawControlText { text } => {
                         self.gateway.reliable_queue.push_back(tr_input::ReliablePacket {
@@ -471,13 +467,13 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
 
             // 2. 推進滾輪合併與停手補送計時器，並逐筆單步寫入 SCTP
             self.gateway.poll_timers(now);
-            match self.flush_outbound_channels() {
-                Ok(t) => rtc_deadline = t,
+            let mut rtc_deadline = match self.flush_outbound_channels() {
+                Ok(t) => t,
                 Err(e) => {
                     self.callbacks.on_error(format!("Channel flush error: {e}"));
                     break;
                 }
-            }
+            };
 
             if shutting_down {
                 self.rtc.disconnect();
@@ -508,12 +504,9 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
                     self.callbacks.on_error(format!("Timeout handle error: {e}"));
                     break;
                 }
-                match self.drain_until_timeout() {
-                    Ok(t) => rtc_deadline = t,
-                    Err(e) => {
-                        self.callbacks.on_error(format!("Poll error: {e}"));
-                        break;
-                    }
+                if let Err(e) = self.drain_until_timeout() {
+                    self.callbacks.on_error(format!("Poll error: {e}"));
+                    break;
                 }
                 continue;
             }
@@ -575,12 +568,9 @@ impl<C: SessionCallbacks> IoLoopRunner<C> {
                     self.callbacks.on_error(format!("Timeout input error: {e}"));
                     break;
                 }
-                match self.drain_until_timeout() {
-                    Ok(t) => rtc_deadline = t,
-                    Err(e) => {
-                        self.callbacks.on_error(format!("Post-timeout drain error: {e}"));
-                        break;
-                    }
+                if let Err(e) = self.drain_until_timeout() {
+                    self.callbacks.on_error(format!("Post-timeout drain error: {e}"));
+                    break;
                 }
             }
         }
