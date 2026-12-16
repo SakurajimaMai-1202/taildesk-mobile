@@ -138,7 +138,8 @@ object NativeBridge {
      * @param requireTs 只用 Tailscale 介面的位址（Serve 模式）
      * @param explicitBind true 綁在選到的介面位址上；false 綁萬用位址、由系統選路
      * @param hintIp 平台查到的本機位址，補進候選位址；沒有就傳 null 或空字串
-     * @param hevcLevel HEVC 的 level_id（93、120、123、150、153、156…）；0 代表只用 H.264。只取低 8 位元
+     * @param hevcLevel HEVC 的 level_id（93、120、123、150、153、156…）；0 代表只用 H.264。
+     *   不在有效清單裡的值（包括負數和超過 255 的數）也當成 0
      */
     @JvmStatic
     external fun prepareSession(requireTs: Boolean, explicitBind: Boolean, hintIp: String?, hevcLevel: Int): String?

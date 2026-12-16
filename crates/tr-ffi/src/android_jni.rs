@@ -7,7 +7,9 @@
 
 use crate::android_decoder::AndroidHardwareDecoder;
 use crate::decoder_logic::{FollowUp, error_kind, follow_up};
-use crate::jni_logic::{attempt_from_java, dimension_from_java, listener, point_for_java, rect_for_java, to_java_int};
+use crate::jni_logic::{
+    attempt_from_java, dimension_from_java, hevc_level_from_java, listener, point_for_java, rect_for_java, to_java_int,
+};
 use crate::*;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::{jboolean, jfloat, jfloatArray, jint, jlong, jstring};
@@ -211,7 +213,7 @@ pub unsafe extern "system" fn Java_com_taildesk_mobile_NativeBridge_prepareSessi
             require_ts != 0,
             explicit_bind != 0,
             c_hint.as_ref().map_or(ptr::null(), |c| c.as_ptr()),
-            hevc_level as u8,
+            hevc_level_from_java(hevc_level),
             &mut sdp_ptr,
         )
     };

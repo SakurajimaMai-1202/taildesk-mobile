@@ -1,6 +1,7 @@
 //! JNI 那一層裡不需要 JNI 型別的部分：Listener 的方法名稱和簽名、Java 整數的換算。
 //! 所有平台都會編譯，在桌面主機上用單元測試檢查。
 
+use tr_proto::signaling::VALID_HEVC_LEVELS;
 use tr_proto::viewport::{video_rect_in_view, view_point_to_video};
 
 /// `com.taildesk.mobile.NativeBridge.Listener` 的方法：(名稱, JNI 簽名)。
@@ -37,6 +38,12 @@ pub fn attempt_from_java(attempt: i32) -> u32 {
 /// Java 的 int 換成 u32；負數變成 0（後面會被當成不合理的大小）
 pub fn dimension_from_java(value: i32) -> u32 {
     u32::try_from(value).unwrap_or(0)
+}
+
+/// Java 的 int 換成 HEVC 的 level_id。只收 `VALID_HEVC_LEVELS` 裡的值，其餘（負數、超過 u8 的數、不認得的 level）
+/// 都回 0，也就是只用 H.264。不能直接截成 u8：346 截掉高位元會變成 90，憑空多出一個有效的 level。
+pub fn hevc_level_from_java(level: i32) -> u8 {
+    u8::try_from(level).ok().filter(|l| VALID_HEVC_LEVELS.contains(l)).unwrap_or(0)
 }
 
 /// u32 換成 Java 的 int，超過就夾在 `Int.MAX_VALUE`
@@ -87,6 +94,20 @@ mod tests {
         assert_eq!(dimension_from_java(1920), 1920);
         assert_eq!(to_java_int(1080), 1080);
         assert_eq!(to_java_int(u32::MAX), i32::MAX);
+    }
+
+    #[test]
+    fn hevc_level_from_java_never_wraps_into_a_valid_level() {
+        for level in VALID_HEVC_LEVELS {
+            assert_eq!(hevc_level_from_java(i32::from(level)), level);
+            // 低 8 位元一樣、但超出 u8 的數不能被當成這個 level
+            assert_eq!(hevc_level_from_java(i32::from(level) + 256), 0);
+            assert_eq!(hevc_level_from_java(i32::from(level) - 256), 0);
+            assert_eq!(hevc_level_from_java(i32::from(level) + 65_536), 0);
+        }
+        for level in [0, 1, 89, 94, 187, 255, 256, -1, i32::MIN, i32::MAX] {
+            assert_eq!(hevc_level_from_java(level), 0, "{level}");
+        }
     }
 
     #[test]
