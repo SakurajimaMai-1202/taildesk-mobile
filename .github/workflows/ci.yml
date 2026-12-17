@@ -110,6 +110,17 @@ jobs:
             ~/.cargo/bin/cargo-ndk
             target
           key: android-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - name: 固定 debug 簽章金鑰
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            printf %s "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "stable debug keystore installed"
+          else
+            echo "no DEBUG_KEYSTORE_BASE64 secret; using an ephemeral debug key"
+          fi
       - name: 準備 Gradle 8.9
         # 版本庫裡沒有 Gradle wrapper（原因見 android/README.md）。在一個空目錄用機器上的 Gradle 產生 wrapper，
         # 這樣機器上的 Gradle 不會去讀這個專案的設定檔。產生的檔案不進版本庫。
@@ -122,12 +133,12 @@ jobs:
       - name: 單元測試
         working-directory: android
         run: ./gradlew --no-daemon --console=plain testDebugUnitTest
-      - name: 組出 debug APK
+      - name: 組出 release APK
         working-directory: android
         run: |
-          ./gradlew --no-daemon --console=plain assembleDebug
-          ls -l app/build/outputs/apk/debug/
-          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'libtr_ffi|classes'
+          ./gradlew --no-daemon --console=plain assembleRelease
+          ls -l app/build/outputs/apk/release/
+          unzip -l app/build/outputs/apk/release/app-release.apk | grep -E 'libtr_ffi|classes'
       - name: 測試結果摘要
         if: always()
         run: |
@@ -142,8 +153,8 @@ jobs:
           EOF
       - uses: actions/upload-artifact@v4
         with:
-          name: android-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: android-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           retention-days: 7
 
   release-apk:
@@ -157,7 +168,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: android-debug-apk
+          name: android-release-apk
           path: apk
       - name: 上傳到 Release
         env:
@@ -166,7 +177,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          src="apk/app-debug.apk"
+          src="apk/app-release.apk"
           test -f "$src"
           out="taildesk-mobile-${TAG}-debug.apk"
           cp "$src" "$out"
@@ -191,7 +202,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: android-debug-apk
+          name: android-release-apk
       - name: 開 KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -223,7 +234,7 @@ jobs:
             exit 1
           fi
           "$adb" shell input keyevent 82 || true
-          "$adb" install app-debug.apk
+          "$adb" install app-release.apk
           "$adb" logcat -c
           pkg=com.taildesk.mobile
           act=$pkg/.MainActivity
