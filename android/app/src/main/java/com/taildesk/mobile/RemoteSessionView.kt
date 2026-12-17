@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.InputDevice
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewConfiguration
@@ -284,6 +285,7 @@ class RemoteSessionView @JvmOverloads constructor(
      * 手指還按著的話這串觸控剩下的事件全部略過，直到全部抬起。
      */
     fun releaseHeldInput() {
+        syncMouseButtons(0)
         execute(gesture.invalidateGesture())
         invalidate()
     }
@@ -681,7 +683,77 @@ class RemoteSessionView @JvmOverloads constructor(
         DebugLog.d { "click button=$button at=$cursorX,$cursorY sent=$sent" }
     }
 
+    private var mouseButtons = 0
+
+    private fun syncMouseButtons(next: Int) {
+        val changed = mouseButtons xor next
+        mouseButtons = next
+        fun update(mask: Int, button: Int) {
+            if (changed and mask != 0) {
+                session?.use {
+                    NativeBridge.mouseButton(it, next and mask != 0, button, cursorX, cursorY)
+                }
+            }
+        }
+        update(MotionEvent.BUTTON_PRIMARY, NativeBridge.BUTTON_LEFT)
+        update(MotionEvent.BUTTON_SECONDARY, NativeBridge.BUTTON_RIGHT)
+        update(MotionEvent.BUTTON_TERTIARY, NativeBridge.BUTTON_MIDDLE)
+    }
+
+    // Android 將實體觸控板的系統指標當成滑鼠。移動時不一定有按鍵按下。
+    private fun handleMouse(event: MotionEvent): Boolean {
+        if (session == null && !demoMode) return false
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+            !event.isFromSource(InputDevice.SOURCE_TOUCHPAD) &&
+            event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE
+        ) return false
+        val action = event.actionMasked
+        when (action) {
+            MotionEvent.ACTION_CANCEL -> {
+                syncMouseButtons(0)
+                return true
+            }
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE,
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE,
+            MotionEvent.ACTION_SCROLL -> Unit
+            else -> return false
+        }
+        if (picture.isEmpty) {
+            syncMouseButtons(0)
+            return true
+        }
+        // picture 已包含縮放、平移和黑邊。拖出畫面時仍要送出放開事件。
+        val x = pointerFraction(event.x, picture.left, picture.width())
+        val y = pointerFraction(event.y, picture.top, picture.height())
+        if (x != cursorX || y != cursorY || action == MotionEvent.ACTION_HOVER_ENTER) {
+            cursorX = x
+            cursorY = y
+            session?.use { NativeBridge.pointerMove(it, x, y) }
+            invalidate()
+        }
+        when (action) {
+            MotionEvent.ACTION_DOWN -> syncMouseButtons(
+                event.buttonState.takeIf { it != 0 } ?: MotionEvent.BUTTON_PRIMARY
+            )
+            MotionEvent.ACTION_UP -> syncMouseButtons(0)
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE ->
+                syncMouseButtons(event.buttonState)
+            MotionEvent.ACTION_SCROLL -> {
+                val sign = if (reverseScroll) -1f else 1f
+                val dx = sign * event.getAxisValue(MotionEvent.AXIS_HSCROLL)
+                val dy = -sign * event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+                session?.use { NativeBridge.wheel(it, dx, dy, false) }
+            }
+        }
+        return true
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
+        handleMouse(event) || super.dispatchGenericMotionEvent(event)
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (handleMouse(event)) return true
         // 沒有工作階段時不接觸控；示範模式例外，游標和回饋照常在本機動
         if (session == null && !demoMode) return false
         when (event.actionMasked) {
@@ -789,3 +861,6 @@ class RemoteSessionView @JvmOverloads constructor(
         const val DEMO_VIDEO_HEIGHT = 1080
     }
 }
+
+internal fun pointerFraction(position: Float, start: Int, size: Int): Float =
+    ((position - start) / size).coerceIn(0f, 1f)
