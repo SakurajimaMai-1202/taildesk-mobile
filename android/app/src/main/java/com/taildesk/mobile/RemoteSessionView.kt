@@ -700,14 +700,49 @@ class RemoteSessionView @JvmOverloads constructor(
         update(MotionEvent.BUTTON_TERTIARY, NativeBridge.BUTTON_MIDDLE)
     }
 
+    private fun MotionEvent.axisTotal(axis: Int): Float {
+        var distance = getAxisValue(axis)
+        for (i in 0 until historySize) distance += getHistoricalAxisValue(axis, 0, i)
+        return distance
+    }
+
     // Android 將實體觸控板的系統指標當成滑鼠。移動時不一定有按鍵按下。
     private fun handleMouse(event: MotionEvent): Boolean {
         if (session == null && !demoMode) return false
-        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) &&
+        val action = event.actionMasked
+        val swipe = android.os.Build.VERSION.SDK_INT >= 34 &&
+            event.classification == MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
+        val wheel = action == MotionEvent.ACTION_SCROLL
+        if (!wheel && !swipe && !event.isFromSource(InputDevice.SOURCE_MOUSE) &&
             !event.isFromSource(InputDevice.SOURCE_TOUCHPAD) &&
             event.getToolType(0) != MotionEvent.TOOL_TYPE_MOUSE
         ) return false
-        val action = event.actionMasked
+
+        // 觸控板可能以 MOVE 傳送雙指捲動。不可把手勢中心當成游標或按鍵。
+        if (action != MotionEvent.ACTION_CANCEL) {
+            var dx = 0f
+            var dy = 0f
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                dx = event.axisTotal(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE)
+                dy = event.axisTotal(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE)
+            }
+            if (dx == 0f && dy == 0f && (wheel || swipe)) {
+                val config = ViewConfiguration.get(context)
+                dx = event.axisTotal(MotionEvent.AXIS_HSCROLL) * config.scaledHorizontalScrollFactor
+                val vertical = event.axisTotal(MotionEvent.AXIS_VSCROLL)
+                dy = -(if (vertical != 0f) vertical else event.axisTotal(MotionEvent.AXIS_SCROLL)) *
+                    config.scaledVerticalScrollFactor
+            }
+            if (dx != 0f || dy != 0f) {
+                val sign = if (reverseScroll) -1f else 1f
+                session?.use { NativeBridge.wheel(it, dx * sign, dy * sign, true) }
+                noteScroll(dx * sign, dy * sign)
+                endScrollIndicator()
+                postInvalidateOnAnimation()
+                return true
+            }
+            if (swipe || wheel) return true
+        }
         when (action) {
             MotionEvent.ACTION_CANCEL -> {
                 syncMouseButtons(0)
@@ -715,8 +750,7 @@ class RemoteSessionView @JvmOverloads constructor(
             }
             MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE,
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP,
-            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE,
-            MotionEvent.ACTION_SCROLL -> Unit
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> Unit
             else -> return false
         }
         if (picture.isEmpty) {
@@ -739,12 +773,6 @@ class RemoteSessionView @JvmOverloads constructor(
             MotionEvent.ACTION_UP -> syncMouseButtons(0)
             MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE ->
                 syncMouseButtons(event.buttonState)
-            MotionEvent.ACTION_SCROLL -> {
-                val sign = if (reverseScroll) -1f else 1f
-                val dx = sign * event.getAxisValue(MotionEvent.AXIS_HSCROLL)
-                val dy = -sign * event.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                session?.use { NativeBridge.wheel(it, dx, dy, false) }
-            }
         }
         return true
     }
